@@ -31,7 +31,11 @@ import { Progress } from '@/components/ui/progress'
 import { cn, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
 import { AddTransactionDialog } from '@/components/AddTransactionDialog'
 import type { BudgetWithComputed, BudgetItem, Transaction } from '../../../shared/types'
-import { GROUP_COLORS, type Group } from '../../../shared/types'
+import {
+  getBudgetCategories,
+  getBudgetItemColor,
+  getCategoriesByItem
+} from '../../../shared/budgetCategories'
 
 interface DashboardProps {
   budget: BudgetWithComputed | null
@@ -42,16 +46,6 @@ interface DashboardProps {
   hasAnyBudgets: boolean | null
   onNavigateToBudget: () => void
   onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
-}
-
-const GROUP_LABELS: Record<Group, string> = {
-  GIVING: 'Giving',
-  SAVINGS: 'Savings',
-  NEEDS: 'Essentials',
-  WANTS: 'Lifestyle',
-  DEBT: 'Debt',
-  FOOD: 'Food',
-  MISC: 'Miscellaneous'
 }
 
 export function Dashboard({
@@ -106,42 +100,28 @@ export function Dashboard({
       }))
   }, [transactions, currentMonth])
 
-  // Calculate group breakdown for pie chart
-  // Uses allocation spent values which are computed from transactions for items in the budget
+  const categories = useMemo(() => getBudgetCategories(budget, items), [budget, items])
+  const categoriesByItem = useMemo(() => getCategoriesByItem(categories), [categories])
   const groupBreakdown = useMemo(() => {
-    if (!budget) return []
-
-    const groupSpending: Record<Group, { planned: number; spent: number }> = {
-      GIVING: { planned: 0, spent: 0 },
-      SAVINGS: { planned: 0, spent: 0 },
-      NEEDS: { planned: 0, spent: 0 },
-      WANTS: { planned: 0, spent: 0 },
-      DEBT: { planned: 0, spent: 0 },
-      FOOD: { planned: 0, spent: 0 },
-      MISC: { planned: 0, spent: 0 }
-    }
-
-    // Build a map from itemId to item for quick lookup
-    const itemById = new Map(items.map((item) => [item.id, item]))
-
-    // Sum planned and spent amounts from allocations
-    budget.allocations.forEach((allocation) => {
-      const item = itemById.get(allocation.itemId)
-      if (item) {
-        groupSpending[item.group].planned += allocation.planned
-        groupSpending[item.group].spent += allocation.spent
-      }
-    })
-
-    return Object.entries(groupSpending)
-      .filter(([, data]) => data.planned > 0 || data.spent > 0)
-      .map(([group, data]) => ({
-        group: group as Group,
-        label: GROUP_LABELS[group as Group],
-        ...data,
-        color: GROUP_COLORS[group as Group]
-      }))
-  }, [budget, items])
+    const allocations = new Map(
+      budget?.allocations.map((allocation) => [allocation.itemId, allocation])
+    )
+    return categories
+      .map(({ id, name, color, itemIds }) => {
+        const totals = itemIds.reduce(
+          (sum, itemId) => {
+            const allocation = allocations.get(itemId)
+            return {
+              planned: sum.planned + (allocation?.planned ?? 0),
+              spent: sum.spent + (allocation?.spent ?? 0)
+            }
+          },
+          { planned: 0, spent: 0 }
+        )
+        return { group: id, label: name, color, ...totals }
+      })
+      .filter(({ planned, spent }) => planned > 0 || spent > 0)
+  }, [budget, categories])
 
   // Top spending items - calculate spent from transactions directly
   const topItems = useMemo(() => {
@@ -646,7 +626,7 @@ export function Dashboard({
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: GROUP_COLORS[item.group] }}
+                          style={{ backgroundColor: getBudgetItemColor(item, categoriesByItem) }}
                         />
                         <span className="font-medium text-sm">{item.name}</span>
                       </div>
@@ -717,14 +697,14 @@ export function Dashboard({
                         className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0"
                         style={{
                           backgroundColor: item
-                            ? `${GROUP_COLORS[item.group]}20`
+                            ? `${getBudgetItemColor(item, categoriesByItem)}20`
                             : 'hsl(var(--muted))'
                         }}
                       >
                         <Receipt
                           className="h-4 w-4"
                           style={{
-                            color: item ? GROUP_COLORS[item.group] : undefined
+                            color: item ? getBudgetItemColor(item, categoriesByItem) : undefined
                           }}
                         />
                       </div>

@@ -141,9 +141,15 @@ export function BudgetCreationForm({
             <details>
               <summary className="cursor-pointer text-muted-foreground">View items</summary>
               <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto pr-1">
-                {copyItems.map(({ item, allocation }) => (
+                {copyItems.map(({ item, allocation, category }) => (
                   <li key={item.id} className="flex justify-between gap-3">
-                    <span className="min-w-0 break-words">{item.name}</span>
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: category.color }}
+                      />
+                      <span className="break-words">{allocation.name ?? item.name}</span>
+                    </span>
                     <span className="shrink-0 tabular-nums">
                       {formatCurrency(allocation.planned)}
                     </span>
@@ -153,7 +159,8 @@ export function BudgetCreationForm({
             </details>
           )}
           <p className="text-muted-foreground">
-            Income sources copy over. Spending and received income start at zero.
+            Active categories, item order, and income sources copy over. Spending and received
+            income start at zero.
             {copyItems.some(({ item }) => item.rolloverEnabled) &&
               ' Unspent amounts carry over for items with rollover enabled.'}
           </p>

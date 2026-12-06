@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Plus,
   Pencil,
@@ -32,22 +32,16 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { cn, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
-import { GROUP_COLORS } from '../../../shared/types'
-import type { BudgetItem, Group, Transaction } from '../../../shared/types'
-
-const GROUP_LABELS: Record<Group, string> = {
-  GIVING: 'Giving',
-  SAVINGS: 'Savings',
-  NEEDS: 'Housing & Utilities',
-  WANTS: 'Lifestyle',
-  DEBT: 'Debt',
-  FOOD: 'Food',
-  MISC: 'Miscellaneous'
-}
-
-const GROUP_ORDER = Object.keys(GROUP_LABELS) as Group[]
+import {
+  getBudgetCategories,
+  getBudgetItemColor,
+  getCategoriesByItem
+} from '../../../shared/budgetCategories'
+import type { Budget, BudgetItem, Transaction } from '../../../shared/types'
 
 interface TransactionsViewProps {
+  budget: Budget | null
+  uncategorizedId?: string
   transactions: Transaction[]
   items: BudgetItem[]
   currentMonth: string
@@ -60,6 +54,8 @@ interface TransactionsViewProps {
 }
 
 export function TransactionsView({
+  budget,
+  uncategorizedId,
   transactions,
   items,
   currentMonth,
@@ -71,7 +67,9 @@ export function TransactionsView({
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [filterItem, setFilterItem] = useState<string>('all')
-  const [filterGroup, setFilterGroup] = useState<Group | 'all'>('all')
+  const categories = getBudgetCategories(budget, items)
+  const categoriesByItem = getCategoriesByItem(categories)
+  const [filterCategory, setFilterCategory] = useState('all')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -81,14 +79,13 @@ export function TransactionsView({
   const [showBulkDeleteDialog, setShowBulkDeleteDialog] = useState(false)
   const [bulkDeleting, setBulkDeleting] = useState(false)
 
-  const uncategorizedItem = items.find((item) => item.name === 'Uncategorized')
-  const uncategorizedCount = uncategorizedItem
-    ? transactions.filter((transaction) => transaction.itemId === uncategorizedItem.id).length
+  const uncategorizedCount = uncategorizedId
+    ? transactions.filter((transaction) => transaction.itemId === uncategorizedId).length
     : 0
 
   useEffect(() => {
     setFilterItem('all')
-    setFilterGroup('all')
+    setFilterCategory('all')
     setStartDate('')
     setEndDate('')
     setSearchQuery('')
@@ -136,7 +133,11 @@ export function TransactionsView({
     const transactionDate = txn.date.split('T')[0]
 
     if (filterItem !== 'all' && txn.itemId !== filterItem) return false
-    if (filterGroup !== 'all' && item?.group !== filterGroup) return false
+    if (
+      filterCategory !== 'all' &&
+      (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory
+    )
+      return false
     if (startDate && transactionDate < startDate) return false
     if (endDate && transactionDate > endDate) return false
     if (searchQuery) {
@@ -150,51 +151,49 @@ export function TransactionsView({
   })
 
   // Group transactions by date, sorted newest first
-  const groupedTransactions = useMemo(() => {
-    // Sort transactions by date (newest first)
-    const sorted = [...filteredTransactions].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-    )
+  // Sort transactions by date (newest first)
+  const sorted = [...filteredTransactions].sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+  )
 
-    const groups = sorted.reduce(
-      (acc, txn) => {
-        const dateKey = txn.date.split('T')[0] // Use ISO date as key for proper sorting
-        if (!acc[dateKey]) {
-          acc[dateKey] = []
-        }
-        acc[dateKey].push(txn)
-        return acc
-      },
-      {} as Record<string, Transaction[]>
-    )
+  const groups = sorted.reduce(
+    (acc, txn) => {
+      const dateKey = txn.date.split('T')[0] // Use ISO date as key for proper sorting
+      if (!acc[dateKey]) {
+        acc[dateKey] = []
+      }
+      acc[dateKey].push(txn)
+      return acc
+    },
+    {} as Record<string, Transaction[]>
+  )
 
-    // Sort groups by date (newest first) and return as array
-    return Object.entries(groups)
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([dateKey, txns]) => ({
-        dateKey,
-        dateLabel: new Date(dateKey + 'T12:00:00').toLocaleDateString('en-US', {
-          weekday: 'long',
-          month: 'short',
-          day: 'numeric'
-        }),
-        transactions: txns,
-        total: txns.reduce((sum, t) => sum + t.amount, 0)
-      }))
-  }, [filteredTransactions])
+  // Sort groups by date (newest first) and return as array
+  const groupedTransactions = Object.entries(groups)
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([dateKey, txns]) => ({
+      dateKey,
+      dateLabel: new Date(dateKey + 'T12:00:00').toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric'
+      }),
+      transactions: txns,
+      total: txns.reduce((sum, t) => sum + t.amount, 0)
+    }))
 
   const totalSpent = filteredTransactions.reduce((sum, t) => sum + t.amount, 0)
   const hasActiveFilters =
     searchQuery !== '' ||
     filterItem !== 'all' ||
-    filterGroup !== 'all' ||
+    filterCategory !== 'all' ||
     startDate !== '' ||
     endDate !== ''
 
   const clearFilters = () => {
     setSearchQuery('')
     setFilterItem('all')
-    setFilterGroup('all')
+    setFilterCategory('all')
     setStartDate('')
     setEndDate('')
   }
@@ -230,18 +229,15 @@ export function TransactionsView({
                     />
                   </div>
                 </div>
-                <Select
-                  value={filterGroup}
-                  onValueChange={(value) => setFilterGroup(value as Group | 'all')}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="All groups" />
+                <Select value={filterCategory} onValueChange={setFilterCategory}>
+                  <SelectTrigger aria-label="Filter by category">
+                    <SelectValue placeholder="All categories" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All groups</SelectItem>
-                    {GROUP_ORDER.map((group) => (
-                      <SelectItem key={group} value={group}>
-                        {GROUP_LABELS[group]}
+                    <SelectItem value="all">All categories</SelectItem>
+                    {categories.map(({ id, name }) => (
+                      <SelectItem key={id} value={id}>
+                        {name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -355,11 +351,11 @@ export function TransactionsView({
                   </Button>
                 </>
               )}
-              {uncategorizedItem && uncategorizedCount > 0 && (
+              {uncategorizedId && uncategorizedCount > 0 && (
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setFilterItem(uncategorizedItem.id)}
+                  onClick={() => setFilterItem(uncategorizedId)}
                 >
                   Show Uncategorized ({uncategorizedCount})
                 </Button>
@@ -420,12 +416,12 @@ export function TransactionsView({
                               className="mt-1 text-xs font-normal"
                               style={{
                                 backgroundColor:
-                                  item && item.name !== 'Uncategorized'
-                                    ? `${GROUP_COLORS[item.group]}20`
+                                  item && item.id !== uncategorizedId
+                                    ? `${getBudgetItemColor(item, categoriesByItem)}20`
                                     : undefined,
                                 color:
-                                  item && item.name !== 'Uncategorized'
-                                    ? GROUP_COLORS[item.group]
+                                  item && item.id !== uncategorizedId
+                                    ? getBudgetItemColor(item, categoriesByItem)
                                     : undefined
                               }}
                             >
@@ -494,7 +490,7 @@ export function TransactionsView({
                 </SelectTrigger>
                 <SelectContent>
                   {items
-                    .filter((i) => i.name !== 'Uncategorized')
+                    .filter((i) => i.id !== uncategorizedId)
                     .map((item) => (
                       <SelectItem key={item.id} value={item.id}>
                         {item.name}

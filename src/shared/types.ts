@@ -25,10 +25,30 @@ export interface BudgetItem {
 // Allocation for a budget item in a specific month's budget
 export interface Allocation {
   itemId: string
+  name?: string
   planned: number
   spent: number
   carryover: number // Amount carried from previous month
 }
+
+export type BudgetAllocationUpdate = Partial<Pick<Allocation, 'name' | 'planned'>>
+
+export interface BudgetCategory {
+  id: string
+  name: string
+  color: string
+  itemIds: string[]
+  archived?: boolean
+}
+
+export type BudgetCategoryChange =
+  | { type: 'add'; name: string; color: string }
+  | { type: 'edit'; categoryId: string; name?: string; color?: string }
+  | { type: 'archive' | 'restore'; categoryId: string }
+  | { type: 'reorder'; categoryId: string; direction: -1 | 1 }
+  | { type: 'reorder-categories'; categoryIds: string[] }
+  | { type: 'move-item'; itemId: string; categoryId: string }
+  | { type: 'reorder-items'; categoryId: string; itemIds: string[] }
 
 // Income source for multiple income tracking
 export interface IncomeSource {
@@ -38,12 +58,15 @@ export interface IncomeSource {
   received: number
 }
 
+export type IncomeSourceUpdate = Partial<Pick<IncomeSource, 'name' | 'planned' | 'received'>>
+
 export interface Budget {
   id: string
   month: string // Format: YYYY-MM
   incomeTotal: number
   incomeSources: IncomeSource[] // Multiple income sources
   allocations: Allocation[]
+  categories?: BudgetCategory[]
   isBalanced: boolean // true when income - total planned = 0
   createdAt: string
   updatedAt: string

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { X, Plus, Trash2, Receipt, Edit3, Search, Check } from 'lucide-react'
+import { X, Plus, Trash2, Receipt, Search, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -12,34 +12,15 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { cn, formatCurrency } from '@/lib/utils'
+import { AddTransactionDialog } from '@/components/AddTransactionDialog'
 import type {
   BudgetItem,
   Transaction,
-  Group,
+  BudgetCategory,
   LearnedItemMapping
 } from '../../../shared/types'
-import { GROUP_COLORS } from '../../../shared/types'
-import { AddTransactionDialog } from './AddTransactionDialog'
-
-const GROUP_LABELS: Record<Group, string> = {
-  GIVING: 'Giving',
-  SAVINGS: 'Savings',
-  NEEDS: 'Essentials',
-  WANTS: 'Lifestyle',
-  DEBT: 'Debt',
-  FOOD: 'Food',
-  MISC: 'Miscellaneous'
-}
-
-const GROUP_ORDER: Group[] = ['GIVING', 'SAVINGS', 'NEEDS', 'FOOD', 'WANTS', 'DEBT']
+import { getBudgetItemColor } from '../../../shared/budgetCategories'
 
 interface CategoryDetailPanelProps {
   item: BudgetItem & {
@@ -52,13 +33,14 @@ interface CategoryDetailPanelProps {
   items: BudgetItem[]
   learnedMappings: LearnedItemMapping[]
   currentMonth: string
+  uncategorizedId?: string
   onClose: () => void
   onUpdateTransaction: (
     id: string,
     updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>
   ) => Promise<void>
   onDeleteTransaction: (id: string) => Promise<void>
-  onUpdateItem: (id: string, updates: Partial<BudgetItem>) => Promise<void>
+  categoriesByItem: Map<string, BudgetCategory>
   onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
 }
 
@@ -68,24 +50,18 @@ export function CategoryDetailPanel({
   items,
   learnedMappings,
   currentMonth,
+  uncategorizedId,
   onClose,
   onUpdateTransaction,
   onDeleteTransaction,
-  onUpdateItem,
+  categoriesByItem,
   onAddTransaction
 }: CategoryDetailPanelProps): React.JSX.Element {
   const [showAddTransactions, setShowAddTransactions] = useState(false)
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [assigning, setAssigning] = useState(false)
-  const [editingGroup, setEditingGroup] = useState(false)
-  const [groupValue, setGroupValue] = useState<Group>(item.group)
   const [showAddNewExpense, setShowAddNewExpense] = useState(false)
-
-  // Update group value when item changes
-  useEffect(() => {
-    setGroupValue(item.group)
-  }, [item.group])
 
   // Reset form when dialog opens/closes
   useEffect(() => {
@@ -99,18 +75,13 @@ export function CategoryDetailPanel({
     .filter((t) => t.itemId === item.id && t.budgetMonth === currentMonth)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
 
-  // Find uncategorized item
-  const uncategorizedItem = items.find((c) => c.name === 'Uncategorized')
-
   // Available transactions that can be assigned to this item (from uncategorized)
   const availableTransactions = transactions
     .filter(
       (t) =>
         t &&
         t.budgetMonth === currentMonth &&
-        (!t.itemId ||
-          t.itemId === uncategorizedItem?.id ||
-          !items.find((c) => c.id === t.itemId))
+        (!t.itemId || t.itemId === uncategorizedId || !items.find((c) => c.id === t.itemId))
     )
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
 
@@ -126,9 +97,8 @@ export function CategoryDetailPanel({
   })
 
   const safeToSpend = item.planned + item.carryover - item.spent
-  const headerColor = (GROUP_COLORS as Record<string, string>)[item?.group] || '#6B7280'
-  const spentPercentage =
-    item.planned > 0 ? Math.min((item.spent / item.planned) * 100, 100) : 0
+  const headerColor = getBudgetItemColor(item, categoriesByItem) ?? '#6B7280'
+  const spentPercentage = item.planned > 0 ? Math.min((item.spent / item.planned) * 100, 100) : 0
 
   const handleAssignTransactions = async (): Promise<void> => {
     if (selectedTransactionIds.length === 0) return
@@ -170,7 +140,7 @@ export function CategoryDetailPanel({
   }
 
   return (
-    <div className="h-full flex flex-col bg-background border-l">
+    <div className="flex h-full flex-col bg-background">
       {/* Colored Header */}
       <div
         className="relative px-6 pt-6 pb-8 text-white"
@@ -183,6 +153,7 @@ export function CategoryDetailPanel({
           size="icon"
           className="absolute top-4 right-4 text-white/80 hover:text-white hover:bg-white/20"
           onClick={onClose}
+          aria-label="Close item activity"
         >
           <X className="h-5 w-5" />
         </Button>
@@ -239,86 +210,6 @@ export function CategoryDetailPanel({
           </Button>
         </div>
 
-        {/* Item Group */}
-        <div className="px-4 pb-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium">Budget Group</span>
-              <div
-                className="w-3 h-3 rounded-full"
-                style={{ backgroundColor: GROUP_COLORS[item.group] }}
-              />
-            </div>
-            {!editingGroup ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setEditingGroup(true)}
-                className="h-8 px-2 text-muted-foreground hover:text-foreground"
-              >
-                <Edit3 className="h-3.5 w-3.5 mr-1" />
-                Edit
-              </Button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setGroupValue(item.group)
-                    setEditingGroup(false)
-                  }}
-                  className="h-8 px-2"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    if (groupValue !== item.group) {
-                      await onUpdateItem(item.id, { group: groupValue })
-                    }
-                    setEditingGroup(false)
-                  }}
-                  className="h-8 px-2"
-                  disabled={groupValue === item.group}
-                >
-                  Save
-                </Button>
-              </div>
-            )}
-          </div>
-          {editingGroup ? (
-            <div className="mt-3">
-              <Select
-                value={groupValue}
-                onValueChange={(value: Group) => setGroupValue(value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {GROUP_ORDER.map((grp) => (
-                    <SelectItem key={grp} value={grp}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: GROUP_COLORS[grp] }}
-                        />
-                        {GROUP_LABELS[grp]}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground mt-1">
-              {GROUP_LABELS[item.group]}
-            </p>
-          )}
-        </div>
-
         {/* Activity This Month */}
         <div className="px-4 pb-4">
           <h3 className="font-semibold text-xs uppercase tracking-wider text-muted-foreground mb-4 px-2">
@@ -343,9 +234,7 @@ export function CategoryDetailPanel({
                   className="group flex items-center justify-between py-3 px-3 rounded-lg hover:bg-muted/50 transition-colors"
                 >
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm truncate">
-                      {tx.description || item.name}
-                    </p>
+                    <p className="font-medium text-sm truncate">{tx.description || item.name}</p>
                     <p className="text-xs text-muted-foreground">{formatDate(tx.date)}</p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -465,12 +354,12 @@ export function CategoryDetailPanel({
                             className="mt-1 text-xs font-normal"
                             style={{
                               backgroundColor:
-                                txnItem && txnItem.name !== 'Uncategorized'
-                                  ? `${GROUP_COLORS[txnItem.group]}20`
+                                txnItem && txnItem.id !== uncategorizedId
+                                  ? `${getBudgetItemColor(txnItem, categoriesByItem)}20`
                                   : undefined,
                               color:
-                                txnItem && txnItem.name !== 'Uncategorized'
-                                  ? GROUP_COLORS[txnItem.group]
+                                txnItem && txnItem.id !== uncategorizedId
+                                  ? getBudgetItemColor(txnItem, categoriesByItem)
                                   : undefined
                             }}
                           >

@@ -1,4 +1,5 @@
 import {
+  CalendarRange,
   LayoutDashboard,
   PiggyBank,
   Receipt,
@@ -41,99 +42,77 @@ export function Navigation({
   onToggleCollapse,
   onOpenBudgets
 }: NavigationProps) {
+  const toggleLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar'
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose
+
   return (
     <>
-      {/* Desktop sidebar */}
-      <aside
-        className={cn(
-          'hidden md:flex md:flex-col h-full border-r bg-card/75 backdrop-blur-xl shadow-[8px_0_30px_hsl(222_47%_11%/0.025)] transition-all duration-300 ease-in-out',
-          collapsed ? 'md:w-20' : 'md:w-[264px]'
-        )}
-      >
-        <div
+      <TooltipProvider delayDuration={250}>
+        <aside
           className={cn(
-            'flex items-center px-4 pb-5 pt-10',
-            collapsed ? 'justify-center' : 'justify-between'
+            'hidden h-full shrink-0 flex-col border-r bg-card/85 md:flex motion-safe:transition-[width] motion-safe:duration-200',
+            collapsed ? 'w-[72px]' : 'w-56'
           )}
         >
-          <div className={cn('flex items-center gap-3', collapsed && 'sr-only')}>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/20">
-              <Wallet className="h-5 w-5" />
+          <div
+            className={cn(
+              'app-region-drag flex shrink-0 px-3 pb-4 pt-11',
+              collapsed ? 'flex-col items-center gap-2.5' : 'items-center gap-2'
+            )}
+          >
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Wallet aria-hidden="true" className="size-5" />
             </div>
-            <div>
-              <p className="text-lg font-bold leading-tight tracking-tight">Budgit</p>
-              <p className="text-[11px] font-medium text-muted-foreground">Money with a plan</p>
-            </div>
+            {!collapsed && <p className="min-w-0 flex-1 truncate text-lg font-bold">Budgit</p>}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="app-region-no-drag size-9 shrink-0 text-muted-foreground"
+                  onClick={onToggleCollapse}
+                  aria-label={toggleLabel}
+                  aria-expanded={!collapsed}
+                >
+                  <ToggleIcon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                {toggleLabel}
+              </TooltipContent>
+            </Tooltip>
           </div>
-          {collapsed && (
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/20">
-              <Wallet className="h-5 w-5" />
-            </div>
-          )}
 
-          {!collapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleCollapse}
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-              <span className="sr-only">Collapse sidebar</span>
-            </Button>
-          )}
-        </div>
-
-        {collapsed && (
-          <div className="flex justify-center pb-4">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onToggleCollapse}
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-              <span className="sr-only">Expand sidebar</span>
-            </Button>
-          </div>
-        )}
-
-        <nav className="flex-1 space-y-1.5 px-3">
-          {!collapsed && (
-            <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground/70">
-              Workspace
-            </p>
-          )}
-          <TooltipProvider delayDuration={0}>
+          <nav
+            aria-label="Main navigation"
+            className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 p-1"
+          >
             {navItems.map(({ id, label, icon: Icon }) => {
               const isActive = currentView === id
               const button = (
                 <Button
                   key={id}
-                  variant={isActive ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   className={cn(
-                    'h-11 w-full justify-start gap-3 px-3 transition-all',
-                    collapsed && 'justify-center px-2',
-                    isActive &&
-                      'bg-primary text-primary-foreground shadow-md shadow-primary/15 hover:bg-primary/90 hover:text-primary-foreground'
+                    'h-10 w-full min-w-0 transition-colors',
+                    collapsed ? 'justify-center px-0' : 'justify-start gap-3 px-3',
+                    isActive
+                      ? 'bg-primary/10 font-semibold text-primary hover:bg-primary/15 hover:text-primary'
+                      : 'text-muted-foreground'
                   )}
                   onClick={() => onViewChange(id)}
+                  aria-label={label}
                   aria-current={isActive ? 'page' : undefined}
                 >
-                  <Icon
-                    className={cn(
-                      'h-5 w-5',
-                      isActive ? 'text-primary-foreground' : 'text-muted-foreground'
-                    )}
-                  />
-                  {!collapsed && <span>{label}</span>}
+                  <Icon className="size-4 shrink-0" />
+                  {!collapsed && <span className="min-w-0 truncate">{label}</span>}
                 </Button>
               )
 
               return collapsed ? (
-                <Tooltip key={id} delayDuration={0}>
+                <Tooltip key={id}>
                   <TooltipTrigger asChild>{button}</TooltipTrigger>
-                  <TooltipContent side="right" className="font-medium">
+                  <TooltipContent side="right" sideOffset={10}>
                     {label}
                   </TooltipContent>
                 </Tooltip>
@@ -141,58 +120,57 @@ export function Navigation({
                 button
               )
             })}
-          </TooltipProvider>
-        </nav>
+          </nav>
 
-        <div className="mt-auto p-4">
-          {collapsed ? (
-            <TooltipProvider delayDuration={0}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="outline" size="icon" className="w-full" onClick={onOpenBudgets}>
-                    <Settings className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="right">Manage Budgets</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          ) : (
-            <div className="rounded-2xl border bg-background/70 p-2">
-              <p className="px-2 pb-2 pt-1 text-xs text-muted-foreground">
-                Switch or create a plan
-              </p>
-              <Button variant="outline" className="w-full gap-2 bg-card" onClick={onOpenBudgets}>
-                <Settings className="h-4 w-4" />
-                Manage Budgets
-              </Button>
-            </div>
-          )}
-        </div>
-      </aside>
+          <div className="shrink-0 border-t p-3">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  className={cn(
+                    'h-10 w-full min-w-0',
+                    collapsed ? 'justify-center px-0' : 'justify-start gap-3 px-3'
+                  )}
+                  onClick={onOpenBudgets}
+                  aria-label="Manage budgets"
+                >
+                  <CalendarRange aria-hidden="true" className="size-4 shrink-0" />
+                  {!collapsed && <span className="min-w-0 truncate">Manage budgets</span>}
+                </Button>
+              </TooltipTrigger>
+              {collapsed && (
+                <TooltipContent side="right" sideOffset={10}>
+                  Manage budgets
+                </TooltipContent>
+              )}
+            </Tooltip>
+          </div>
+        </aside>
+      </TooltipProvider>
 
-      {/* Mobile bottom nav */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background/90 shadow-[0_-8px_30px_hsl(222_47%_11%/0.06)] backdrop-blur-xl md:hidden">
-        <div className="flex h-16 items-center justify-around px-2">
-          {navItems.map(({ id, label, icon: Icon }) => {
-            const isActive = currentView === id
-            return (
-              <Button
-                key={id}
-                variant="ghost"
-                className={cn(
-                  'flex h-auto flex-col items-center gap-1 rounded-xl px-3 py-2 transition-colors',
-                  isActive
-                    ? 'text-primary bg-primary/10'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                onClick={() => onViewChange(id)}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[10px] font-medium">{label}</span>
-              </Button>
-            )
-          })}
-        </div>
+      <nav
+        aria-label="Main navigation"
+        className="fixed inset-x-0 bottom-0 z-50 grid h-16 grid-cols-5 gap-1 border-t bg-background/95 px-2 py-1 backdrop-blur-xl md:hidden"
+      >
+        {navItems.map(({ id, label, icon: Icon }) => {
+          const isActive = currentView === id
+          return (
+            <Button
+              key={id}
+              variant="ghost"
+              className={cn(
+                'flex h-full min-w-0 flex-col gap-1 overflow-hidden rounded-lg px-1 py-1 transition-colors',
+                isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground'
+              )}
+              onClick={() => onViewChange(id)}
+              aria-label={label}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <Icon className="size-4 shrink-0" />
+              <span className="w-full truncate text-[10px]">{label}</span>
+            </Button>
+          )
+        })}
       </nav>
     </>
   )

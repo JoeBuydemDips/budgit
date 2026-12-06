@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Header } from '@/components/Header'
 import { Navigation, ViewType } from '@/components/Navigation'
 import { Dashboard } from '@/views/Dashboard'
@@ -16,6 +16,12 @@ import {
 } from '@/hooks/useBudget'
 import { BudgetManagerDialog } from '@/components/BudgetManagerDialog'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import type {
+  BudgetAllocationUpdate,
+  BudgetCategoryChange,
+  IncomeSourceUpdate
+} from '../../shared/types'
+import { getBudgetDisplayItems } from '../../shared/budgetCategories'
 
 const VIEW_TITLES: Record<ViewType, string> = {
   dashboard: 'Dashboard',
@@ -30,7 +36,7 @@ function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showBudgetManager, setShowBudgetManager] = useState(false)
   const { currentMonth, setCurrentMonth, goToPreviousMonth, goToNextMonth } = useCurrentMonth()
-  const { items, loading: itemsLoading, addItem, updateItem, deleteItem, reorderItems } = useItems()
+  const { items, loading: itemsLoading, refresh: refreshItems, updateItem } = useItems()
   const { budgets, loading: budgetsLoading, refresh: refreshBudgets } = useBudgetIndex()
   const {
     budget,
@@ -40,6 +46,8 @@ function App(): React.JSX.Element {
     updateAllocation,
     updateIncomeSources
   } = useBudget(currentMonth)
+  const uncategorizedId = items.find((item) => item.name === 'Uncategorized')?.id
+  const monthItems = useMemo(() => getBudgetDisplayItems(budget, items), [budget, items])
   const {
     transactions,
     refresh: refreshTransactions,
@@ -77,11 +85,17 @@ function App(): React.JSX.Element {
     await refreshBudgets() // Keep insights in sync
   }
 
-  const handleDeleteItem = async (id: string) => {
-    await deleteItem(id)
+  const handleAddBudgetItem = async (categoryId: string, name: string) => {
+    await window.api.addItemToBudget(currentMonth, categoryId, name)
+    await refreshItems()
     await refreshBudget()
-    await refreshBudgets() // Keep insights in sync
-    await refreshTransactions() // Ensure transactions view updates if needed
+    await refreshBudgets()
+  }
+
+  const handleChangeBudgetCategory = async (change: BudgetCategoryChange) => {
+    await window.api.changeBudgetCategory(currentMonth, change)
+    await refreshBudget()
+    await refreshBudgets()
   }
 
   const handleRemoveItemFromBudget = async (itemId: string) => {
@@ -98,9 +112,15 @@ function App(): React.JSX.Element {
     await refreshBudgets() // Keep insights in sync
   }
 
-  const handleUpdateAllocation = async (itemId: string, planned: number) => {
-    await updateAllocation(itemId, planned)
+  const handleUpdateAllocation = async (itemId: string, changes: BudgetAllocationUpdate) => {
+    await updateAllocation(itemId, changes)
     await refreshBudgets() // Keep insights in sync
+  }
+
+  const handleUpdateIncomeSource = async (sourceId: string, changes: IncomeSourceUpdate) => {
+    await window.api.updateBudgetIncomeSource(currentMonth, sourceId, changes)
+    await refreshBudget()
+    await refreshBudgets()
   }
 
   const handleSelectMonth = (month: string) => {
@@ -150,11 +170,13 @@ function App(): React.JSX.Element {
         />
 
         <ErrorBoundary>
-          <div className="flex flex-1 flex-col relative">
+          <div className="relative flex min-w-0 flex-1 flex-col">
             {currentView !== 'insights' && (
               <Header
                 title={VIEW_TITLES[currentView]}
                 currentMonth={currentMonth}
+                savedMonths={budgets.map(({ month }) => month)}
+                onSelectMonth={handleSelectMonth}
                 onPreviousMonth={goToPreviousMonth}
                 onNextMonth={goToNextMonth}
                 onOpenBudgets={() => setShowBudgetManager(true)}
@@ -162,11 +184,13 @@ function App(): React.JSX.Element {
               />
             )}
 
-            <main className="flex-1 overflow-hidden">
+            <main className="min-h-0 flex-1 overflow-hidden pb-16 md:pb-0">
               {currentView === 'budget' ? (
                 <BudgetView
+                  key={currentMonth}
                   budget={budget}
-                  items={items}
+                  uncategorizedId={uncategorizedId}
+                  items={monthItems}
                   transactions={transactions}
                   loading={budgetLoading}
                   currentMonth={currentMonth}
@@ -175,11 +199,11 @@ function App(): React.JSX.Element {
                   onCreateBudget={handleCreateBudgetForMonth}
                   onUpdateAllocation={handleUpdateAllocation}
                   onUpdateIncomeSources={handleUpdateIncomeSources}
-                  onAddItem={addItem}
+                  onUpdateIncomeSource={handleUpdateIncomeSource}
+                  onAddItem={handleAddBudgetItem}
                   onUpdateItem={updateItem}
-                  onDeleteItem={handleDeleteItem}
                   onRemoveFromBudget={handleRemoveItemFromBudget}
-                  onReorderItems={reorderItems}
+                  onChangeCategory={handleChangeBudgetCategory}
                   onAddTransaction={handleAddTransaction}
                   onUpdateTransaction={handleUpdateTransaction}
                   onDeleteTransaction={handleUnassignTransaction}
@@ -191,11 +215,11 @@ function App(): React.JSX.Element {
                   onNavigateToSettings={() => setCurrentView('settings')}
                 />
               ) : (
-                <div className="container mx-auto max-w-7xl p-4 md:p-8 pb-24 md:pb-8 space-y-8 overflow-y-auto h-full">
+                <div className="container mx-auto h-full max-w-7xl space-y-8 overflow-y-auto p-4 md:p-8">
                   {currentView === 'dashboard' && (
                     <Dashboard
                       budget={budget}
-                      items={items}
+                      items={monthItems}
                       transactions={transactions}
                       loading={budgetLoading}
                       currentMonth={currentMonth}
@@ -206,8 +230,10 @@ function App(): React.JSX.Element {
                   )}
                   {currentView === 'transactions' && (
                     <TransactionsView
+                      budget={budget}
+                      uncategorizedId={uncategorizedId}
                       transactions={transactions}
-                      items={items}
+                      items={monthItems}
                       currentMonth={currentMonth}
                       onAddTransaction={handleAddTransaction}
                       onUpdateTransaction={handleUpdateTransaction}

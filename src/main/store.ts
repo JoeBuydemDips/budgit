@@ -3,12 +3,16 @@ import { v4 as uuidv4 } from 'uuid'
 import {
   StoreSchema,
   Budget,
+  BudgetAllocationUpdate,
+  IncomeSourceUpdate,
+  BudgetCategoryChange,
   Transaction,
   BudgetItem,
   AppSettings,
   BudgetWithComputed,
   DEFAULT_ITEMS,
   DEFAULT_SETTINGS,
+  GROUP_COLORS,
   Allocation,
   ChatMessage,
   ChatSession,
@@ -16,6 +20,8 @@ import {
 } from '../shared/types'
 import { learnItemMapping } from '../shared/categoryInference'
 import { getBudgetCopyItems } from '../shared/budgetCopy'
+import { getBudgetCategories } from '../shared/budgetCategories'
+import type { ParsedBudgetLayout } from './csv'
 
 // Migration: Convert old 'categories' key to 'items' and update allocations
 // This migration runs ONCE and stores a version flag to prevent re-running
@@ -432,20 +438,32 @@ export function createBudget(month: string, incomeTotal: number, copyFromMonth?:
     incomeSources.push({ id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 })
   }
 
+  let categories: Budget['categories']
   if (source) {
     const spentByItem = new Map<string, number>()
     for (const transaction of getTransactionsByMonth(source.month)) {
       const spent = spentByItem.get(transaction.itemId) ?? 0
       spentByItem.set(transaction.itemId, spent + transaction.amount)
     }
-    allocations = getBudgetCopyItems(source, store.get('items')).map(({ item, allocation }) => ({
+    const items = store.get('items')
+    const sourceCategories = getBudgetCategories(source, items)
+    const copiedItems = getBudgetCopyItems(source, items, sourceCategories)
+    allocations = copiedItems.map(({ item, allocation }) => ({
       itemId: item.id,
+      ...(allocation.name && { name: allocation.name }),
       planned: allocation.planned,
       spent: 0,
       carryover: item.rolloverEnabled
         ? Math.max(0, allocation.planned - (spentByItem.get(item.id) ?? 0))
         : 0
     }))
+    const copiedIds = new Set(allocations.map(({ itemId }) => itemId))
+    categories = sourceCategories
+      .filter((category) => !category.archived)
+      .map((category) => ({
+        ...category,
+        itemIds: category.itemIds.filter((id) => copiedIds.has(id))
+      }))
   }
 
   const totalPlanned = allocations.reduce((sum, a) => sum + a.planned, 0)
@@ -456,6 +474,7 @@ export function createBudget(month: string, incomeTotal: number, copyFromMonth?:
     incomeTotal,
     incomeSources,
     allocations,
+    ...(categories && { categories }),
     isBalanced: incomeTotal === totalPlanned,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
@@ -491,6 +510,176 @@ export function updateBudget(
   budgets[index] = updated
   store.set('budgets', budgets)
   return updated
+}
+
+export function changeBudgetCategory(month: string, change: BudgetCategoryChange): void {
+  const budgets = store.get('budgets')
+  const budget = budgets.find((entry) => entry.month === month)
+  if (!budget) throw new Error('This budget is no longer available.')
+  const categories = getBudgetCategories(budget, store.get('items'))
+  const category = 'categoryId' in change && categories.find(({ id }) => id === change.categoryId)
+
+  if (change.type === 'reorder-categories') {
+    const active = categories.filter((entry) => !entry.archived)
+    if (
+      !isReorderedList(
+        active.map(({ id }) => id),
+        change.categoryIds
+      )
+    ) {
+      throw new Error('The categories changed. Try reordering them again.')
+    }
+    const byId = new Map(active.map((entry) => [entry.id, entry]))
+    const ordered = change.categoryIds.map((id) => byId.get(id)!)
+    let index = 0
+    budget.categories = categories.map((entry) => (entry.archived ? entry : ordered[index++]))
+  } else if (change.type === 'add' || change.type === 'edit') {
+    if (change.type === 'edit' && !category)
+      throw new Error('This category is no longer available.')
+    const name = (change.name ?? (category ? category.name : '')).trim()
+    const color = change.color ?? (category ? category.color : '')
+    if (!name || name.length > 60 || /[\r\n]/.test(name) || !/^#[\da-f]{6}$/i.test(color)) {
+      throw new Error('Enter a category name and choose a color.')
+    }
+    if (category) {
+      category.name = name
+      category.color = color
+    } else {
+      categories.push({ id: uuidv4(), name, color, itemIds: [] })
+    }
+  } else {
+    if (!category) throw new Error('This category is no longer available.')
+    switch (change.type) {
+      case 'archive':
+      case 'restore':
+        category.archived = change.type === 'archive'
+        break
+      case 'reorder': {
+        const active = categories.filter((entry) => !entry.archived)
+        const from = active.indexOf(category)
+        const adjacent = active[from + change.direction]
+        if (from === -1 || !adjacent) return
+        const currentIndex = categories.indexOf(category)
+        const adjacentIndex = categories.indexOf(adjacent)
+        categories[currentIndex] = adjacent
+        categories[adjacentIndex] = category
+        break
+      }
+      case 'move-item': {
+        const from = categories.find((entry) => entry.itemIds.includes(change.itemId))
+        if (!from || category.archived) throw new Error('Choose an active category for this item.')
+        if (from === category) return
+        from.itemIds = from.itemIds.filter((id) => id !== change.itemId)
+        category.itemIds.push(change.itemId)
+        break
+      }
+      case 'reorder-items': {
+        if (!isReorderedList(category.itemIds, change.itemIds)) {
+          throw new Error('The items in this category changed. Try again.')
+        }
+        category.itemIds = change.itemIds
+        break
+      }
+    }
+  }
+
+  if (change.type !== 'reorder-categories') budget.categories = categories
+  budget.updatedAt = new Date().toISOString()
+  store.set('budgets', budgets)
+}
+
+function isReorderedList(current: string[], requested: string[]): boolean {
+  const ids = new Set(current)
+  return (
+    requested.length === ids.size &&
+    new Set(requested).size === requested.length &&
+    requested.every((id) => ids.has(id))
+  )
+}
+
+export function updateBudgetAllocation(
+  month: string,
+  itemId: string,
+  changes: BudgetAllocationUpdate
+): void {
+  const budgets = store.get('budgets')
+  const budget = budgets.find((entry) => entry.month === month)
+  const allocation = budget?.allocations.find((entry) => entry.itemId === itemId)
+  if (!budget || !allocation) throw new Error('This item is no longer in the budget.')
+
+  if (changes.name !== undefined) {
+    const name = changes.name.trim()
+    if (!name || /[\r\n]/.test(name)) throw new Error('Enter an item name.')
+    allocation.name = name
+  }
+  if (changes.planned !== undefined) {
+    if (!Number.isFinite(changes.planned) || changes.planned < 0) {
+      throw new Error('Enter a valid planned amount.')
+    }
+    allocation.planned = changes.planned
+    const totalPlanned = budget.allocations.reduce((sum, entry) => sum + entry.planned, 0)
+    budget.isBalanced = budget.incomeTotal === totalPlanned
+  }
+  budget.updatedAt = new Date().toISOString()
+  store.set('budgets', budgets)
+}
+
+export function updateBudgetIncomeSource(
+  month: string,
+  sourceId: string,
+  changes: IncomeSourceUpdate
+): void {
+  const budget = getBudgetByMonth(month)
+  if (!budget) throw new Error('This budget is no longer available.')
+  const sources = budget.incomeSources ?? [
+    { id: 'default', name: 'Income', planned: budget.incomeTotal, received: 0 }
+  ]
+  const source = sources.find(({ id }) => id === sourceId)
+  if (!source) throw new Error('This income source is no longer in the budget.')
+  const name = changes.name?.trim() ?? source.name
+  const planned = changes.planned ?? source.planned
+  const received = changes.received ?? source.received
+  if (!name) throw new Error('Enter an income source name.')
+  if (
+    (changes.planned !== undefined && (!Number.isFinite(planned) || planned < 0)) ||
+    (changes.received !== undefined && (!Number.isFinite(received) || received < 0))
+  ) {
+    throw new Error('Enter a valid income amount.')
+  }
+  const incomeSources = sources.map((entry) =>
+    entry === source ? { ...entry, name, planned, received } : entry
+  )
+  updateBudget(month, {
+    incomeSources,
+    incomeTotal: incomeSources.reduce((sum, entry) => sum + entry.planned, 0)
+  })
+}
+
+export function addItemToBudget(month: string, categoryId: string, name: string): BudgetItem {
+  const budgets = store.get('budgets')
+  const budget = budgets.find((entry) => entry.month === month)
+  if (!budget) throw new Error('This budget is no longer available.')
+
+  const items = store.get('items')
+  const categories = getBudgetCategories(budget, items)
+  const category = categories.find(({ id, archived }) => id === categoryId && !archived)
+  if (!category) throw new Error('Choose an active category for this item.')
+  name = name.trim()
+  if (!name) throw new Error('Enter an item name.')
+
+  const item: BudgetItem = {
+    id: uuidv4(),
+    name,
+    group: Object.hasOwn(GROUP_COLORS, categoryId) ? (categoryId as BudgetItem['group']) : 'MISC',
+    rolloverEnabled: false,
+    sortOrder: items.length
+  }
+  category.itemIds.push(item.id)
+  budget.allocations.push({ itemId: item.id, planned: 0, spent: 0, carryover: 0 })
+  budget.categories = categories
+  budget.updatedAt = new Date().toISOString()
+  store.set({ items: [...items, item], budgets })
+  return item
 }
 
 export function deleteBudget(month: string): boolean {
@@ -742,6 +931,7 @@ export interface ImportBudgetAllocation {
   month: string
   incomeTotal: number
   itemId: string
+  name?: string
   planned: number
   spent: number
   carryover: number
@@ -758,7 +948,8 @@ export interface ImportResult {
 // If targetMonth is provided, all allocations will be imported to that month regardless of the CSV month
 export function importBudgets(
   allocations: ImportBudgetAllocation[],
-  targetMonth?: string
+  targetMonth?: string,
+  layouts: ParsedBudgetLayout[] = []
 ): ImportResult {
   const items = store.get('items')
   const itemIds = new Set(items.map((c) => c.id))
@@ -785,14 +976,31 @@ export function importBudgets(
     allocationsByMonth.set(monthKey, existing)
   }
 
+  const sourceMonths = new Set([...allocations, ...layouts].map(({ month }) => month))
+  const layoutsByMonth = new Map<string, ParsedBudgetLayout>()
+  if (!targetMonth || sourceMonths.size === 1) {
+    for (const layout of layouts) {
+      const month = targetMonth || layout.month
+      layoutsByMonth.set(month, layout)
+      if (!allocationsByMonth.has(month)) allocationsByMonth.set(month, [])
+    }
+  }
+
   // Process each month's data
   for (const [month, monthAllocations] of allocationsByMonth) {
     const existingBudget = budgets.find((b) => b.month === month)
+    const layout = layoutsByMonth.get(month)
     // Use the maximum incomeTotal from all allocations in this month (they should be consistent)
-    const incomeTotal = Math.max(...monthAllocations.map((a) => a.incomeTotal), 0)
+    const incomeTotal = Math.max(
+      ...monthAllocations.map((a) => a.incomeTotal),
+      layout?.incomeTotal ?? 0
+    )
 
-    const newAllocations: Allocation[] = monthAllocations.map((a) => ({
+    const newAllocations: Allocation[] = Array.from(
+      new Map(monthAllocations.map((allocation) => [allocation.itemId, allocation])).values()
+    ).map((a) => ({
       itemId: a.itemId,
+      ...(a.name && { name: a.name }),
       planned: a.planned,
       spent: a.spent,
       carryover: a.carryover
@@ -802,7 +1010,10 @@ export function importBudgets(
       // Merge with existing budget - update allocations that exist, add new ones
       const existingAllocMap = new Map(existingBudget.allocations.map((a) => [a.itemId, a]))
       for (const newAlloc of newAllocations) {
-        existingAllocMap.set(newAlloc.itemId, newAlloc)
+        existingAllocMap.set(newAlloc.itemId, {
+          ...existingAllocMap.get(newAlloc.itemId),
+          ...newAlloc
+        })
       }
 
       const mergedAllocations = Array.from(existingAllocMap.values())
@@ -816,19 +1027,40 @@ export function importBudgets(
         updatedAt: new Date().toISOString()
       }
 
+      if (layout) {
+        const incomingIds = new Set(newAllocations.map(({ itemId }) => itemId))
+        const preserved = new Map(
+          getBudgetCategories(existingBudget, items).map((category) => [
+            category.id,
+            { ...category, itemIds: category.itemIds.filter((id) => !incomingIds.has(id)) }
+          ])
+        )
+        updatedBudget.categories = layout.categories.map((category) => {
+          const previous = preserved.get(category.id)
+          preserved.delete(category.id)
+          return {
+            ...category,
+            itemIds: [
+              ...category.itemIds.filter((id) => incomingIds.has(id)),
+              ...(previous?.itemIds ?? [])
+            ]
+          }
+        })
+        updatedBudget.categories.push(
+          ...Array.from(preserved.values()).filter(
+            (category) =>
+              category.itemIds.length > 0 ||
+              existingBudget.categories?.some((previous) => previous.id === category.id)
+          )
+        )
+        updatedBudget.categories = getBudgetCategories(updatedBudget, items)
+      }
+
       const idx = budgets.findIndex((b) => b.month === month)
       budgets[idx] = updatedBudget
       imported += monthAllocations.length
     } else {
-      // Create new budget
-      // Ensure all items have allocations (fill missing with zeros)
-      const allocMap = new Map(newAllocations.map((a) => [a.itemId, a]))
-      const fullAllocations: Allocation[] = items.map((item) => {
-        const existing = allocMap.get(item.id)
-        return existing || { itemId: item.id, planned: 0, spent: 0, carryover: 0 }
-      })
-
-      const totalPlanned = fullAllocations.reduce((sum, a) => sum + a.planned, 0)
+      const totalPlanned = newAllocations.reduce((sum, a) => sum + a.planned, 0)
 
       const newBudget: Budget = {
         id: uuidv4(),
@@ -837,10 +1069,14 @@ export function importBudgets(
         incomeSources: [
           { id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 }
         ],
-        allocations: fullAllocations,
+        allocations: newAllocations,
         isBalanced: incomeTotal === totalPlanned,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
+      }
+      if (layout) {
+        newBudget.categories = layout.categories
+        newBudget.categories = getBudgetCategories(newBudget, items)
       }
 
       budgets.push(newBudget)

@@ -1,14 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  Plus,
-  ChevronDown,
-  ChevronUp,
-  Trash2,
-  RefreshCcw,
-  GripVertical,
-  X,
-  Receipt
-} from 'lucide-react'
+import { forwardRef, Fragment, useState, type ReactNode } from 'react'
+import { Plus, ChevronDown, Receipt, ListTree, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -32,6 +23,11 @@ import {
 } from '@/components/ui/select'
 import { cn, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
 import { BudgetCreationForm } from '@/components/BudgetCreationForm'
+import { BudgetInlineField } from '@/components/BudgetInlineField'
+import { BudgetRowMenu } from '@/components/BudgetRowMenu'
+import { SortableBudgetEntry } from '@/components/SortableBudgetEntry'
+import { BudgetCategoriesDialog } from '@/components/BudgetCategoriesDialog'
+import { getBudgetCategories, getCategoriesByItem } from '../../../shared/budgetCategories'
 import { CategoryDetailPanel } from '@/components/CategoryDetailPanel'
 import { BudgetSummaryPanel } from '@/components/BudgetSummaryPanel'
 import {
@@ -39,41 +35,30 @@ import {
   closestCenter,
   KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   useSensor,
   useSensors,
   DragEndEvent,
   MeasuringStrategy,
-  DraggableAttributes,
-  DraggableSyntheticListeners
+  closestCorners
 } from '@dnd-kit/core'
 import {
   arrayMove,
   SortableContext,
   sortableKeyboardCoordinates,
-  useSortable,
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
 import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifiers'
 import type {
   Budget,
   BudgetWithComputed,
   BudgetItem,
-  Group,
+  BudgetCategoryChange,
+  BudgetAllocationUpdate,
   Transaction,
-  IncomeSource
+  IncomeSource,
+  IncomeSourceUpdate
 } from '../../../shared/types'
-
-// Import colors directly
-const GROUP_COLORS: Record<Group, string> = {
-  GIVING: '#10B981',
-  SAVINGS: '#3B82F6',
-  NEEDS: '#8B5CF6',
-  WANTS: '#F59E0B',
-  DEBT: '#EF4444',
-  FOOD: '#06B6D4',
-  MISC: '#6B7280'
-}
 
 interface BudgetViewProps {
   budget: BudgetWithComputed | null
@@ -84,41 +69,20 @@ interface BudgetViewProps {
   budgets: Budget[]
   creationLoading: boolean
   onCreateBudget: (month: string, incomeTotal: number, copyFromMonth?: string) => Promise<void>
-  onUpdateAllocation: (itemId: string, planned: number) => Promise<void>
+  onUpdateAllocation: (itemId: string, changes: BudgetAllocationUpdate) => Promise<void>
+  uncategorizedId?: string
   onUpdateIncomeSources: (sources: IncomeSource[]) => Promise<void>
-  onAddItem: (item: Omit<BudgetItem, 'id'>) => Promise<BudgetItem>
+  onUpdateIncomeSource: (sourceId: string, changes: IncomeSourceUpdate) => Promise<void>
+  onAddItem: (categoryId: string, name: string) => Promise<void>
   onUpdateItem: (id: string, updates: Partial<BudgetItem>) => Promise<void>
-  onDeleteItem: (id: string) => Promise<void>
   onRemoveFromBudget: (itemId: string) => Promise<void>
-  onReorderItems: (itemIds: string[]) => Promise<void>
+  onChangeCategory: (change: BudgetCategoryChange) => Promise<void>
   onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
   onUpdateTransaction: (
     id: string,
     updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>
   ) => Promise<void>
   onDeleteTransaction: (id: string) => Promise<void>
-}
-
-const GROUP_LABELS: Record<Group, string> = {
-  GIVING: 'Giving',
-  SAVINGS: 'Savings',
-  NEEDS: 'Housing & Utilities',
-  WANTS: 'Lifestyle',
-  DEBT: 'Debt',
-  FOOD: 'Food',
-  MISC: 'Miscellaneous'
-}
-
-const GROUP_ORDER: Group[] = ['GIVING', 'SAVINGS', 'NEEDS', 'FOOD', 'WANTS', 'DEBT', 'MISC']
-
-const GROUP_COLOR_CLASS: Record<Group, string> = {
-  GIVING: 'bg-emerald-500',
-  SAVINGS: 'bg-blue-500',
-  NEEDS: 'bg-violet-500',
-  WANTS: 'bg-amber-500',
-  DEBT: 'bg-rose-500',
-  FOOD: 'bg-cyan-500',
-  MISC: 'bg-slate-500'
 }
 
 export function BudgetView({
@@ -131,17 +95,18 @@ export function BudgetView({
   creationLoading,
   onCreateBudget,
   onUpdateAllocation,
+  uncategorizedId,
   onUpdateIncomeSources,
+  onUpdateIncomeSource,
   onAddItem,
   onUpdateItem,
-  onDeleteItem,
   onRemoveFromBudget,
-  onReorderItems,
+  onChangeCategory,
   onAddTransaction,
   onUpdateTransaction,
   onDeleteTransaction
 }: BudgetViewProps) {
-  const [showAddItemDialog, setShowAddItemDialog] = useState(false)
+  const [addingItemIn, setAddingItemIn] = useState<string | null>(null)
   const [showAddIncomeDialog, setShowAddIncomeDialog] = useState(false)
   const [showQuickAddDialog, setShowQuickAddDialog] = useState(false)
   const [quickAddAmount, setQuickAddAmount] = useState('')
@@ -149,13 +114,16 @@ export function BudgetView({
   const [quickAddDate, setQuickAddDate] = useState(new Date().toISOString().split('T')[0])
   const [quickAddItemId, setQuickAddItemId] = useState('')
   const [selectedItem, setSelectedItem] = useState<string | null>(null)
-  const [selectedIncomeSource, setSelectedIncomeSource] = useState<string | null>(null)
   const [newItemName, setNewItemName] = useState('')
-  const [newItemGroup, setNewItemGroup] = useState<Group>('NEEDS')
+  const [newItemCategory, setNewItemCategory] = useState('')
+  const [showCategories, setShowCategories] = useState(false)
+  const [savingItem, setSavingItem] = useState(false)
+  const [itemError, setItemError] = useState('')
+  const [panelError, setPanelError] = useState('')
+  const [categoryDraft, setCategoryDraft] = useState<{ name: string; color: string }>()
+  const [addingCategory, setAddingCategory] = useState(false)
   const [newIncome, setNewIncome] = useState('')
   const [newIncomeName, setNewIncomeName] = useState('')
-  const [showDeleteItemDialog, setShowDeleteItemDialog] = useState(false)
-  const [itemToDelete, setItemToDelete] = useState<BudgetItem | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     INCOME: true,
     NEEDS: true
@@ -169,6 +137,7 @@ export function BudgetView({
         distance: 8 // Require 8px movement before starting drag
       }
     }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 5 } }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates
     })
@@ -178,24 +147,29 @@ export function BudgetView({
     setExpandedGroups((prev) => ({ ...prev, [type]: !prev[type] }))
   }
 
-  // Handle drag end for item reordering
-  const handleDragEnd = async (event: DragEndEvent, groupType: Group) => {
-    const { active, over } = event
-    if (over && active.id !== over.id) {
-      // Get items of this group sorted by sortOrder
-      const groupItems = items
-        .filter((i) => i.group === groupType)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-
-      const oldIndex = groupItems.findIndex((i) => i.id === active.id)
-      const newIndex = groupItems.findIndex((i) => i.id === over.id)
-
-      if (oldIndex !== -1 && newIndex !== -1) {
-        const reordered = arrayMove(groupItems, oldIndex, newIndex)
-        const reorderedIds = reordered.map((i) => i.id)
-        await onReorderItems(reorderedIds)
-      }
+  const applyPanelChange = async (change: () => Promise<void>) => {
+    setPanelError('')
+    try {
+      await change()
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : 'Could not save the change.')
     }
+  }
+
+  const handleItemDragEnd = async (event: DragEndEvent, categoryId: string, itemIds: string[]) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const from = itemIds.indexOf(String(active.id))
+    const to = itemIds.indexOf(String(over.id))
+    if (from === -1 || to === -1) return
+
+    await applyPanelChange(() =>
+      onChangeCategory({
+        type: 'reorder-items',
+        categoryId,
+        itemIds: arrayMove(itemIds, from, to)
+      })
+    )
   }
 
   // Handle drag end for income source reordering
@@ -207,7 +181,7 @@ export function BudgetView({
 
       if (oldIndex !== -1 && newIndex !== -1) {
         const reordered = arrayMove(incomeSources, oldIndex, newIndex)
-        await onUpdateIncomeSources(reordered)
+        await applyPanelChange(() => onUpdateIncomeSources(reordered))
       }
     }
   }
@@ -254,61 +228,92 @@ export function BudgetView({
   ]
   const totalReceived = incomeSources.reduce((sum, s) => sum + s.received, 0)
 
-  // Group items by group with calculated data
-  // Only show items that have an allocation in this budget
-  const allocatedItemIds = new Set(budget.allocations.map((a) => a.itemId))
-  const groupedItems = GROUP_ORDER.map((group) => {
-    const groupItems = items
-      .filter((i) => i.group === group && allocatedItemIds.has(i.id))
-      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) // Sort by sortOrder
-      .map((item) => {
-        const allocation = budget.allocations.find((a) => a.itemId === item.id)
-        return {
-          ...item,
-          planned: allocation?.planned || 0,
-          spent: allocation?.spent || 0,
-          carryover: allocation?.carryover || 0,
-          remaining:
-            (allocation?.planned || 0) + (allocation?.carryover || 0) - (allocation?.spent || 0)
-        }
-      })
-    const groupPlanned = groupItems.reduce((sum, i) => sum + i.planned, 0)
-    const groupSpent = groupItems.reduce((sum, i) => sum + i.spent, 0)
-    const groupRemaining = groupItems.reduce((sum, i) => sum + i.remaining, 0)
-
+  const categories = getBudgetCategories(budget, items)
+  const activeCategories = categories.filter((category) => !category.archived)
+  const archivedCategories = categories.filter(
+    (category) => category.archived && category.itemIds.length > 0
+  )
+  const categoriesByItem = getCategoriesByItem(categories)
+  const itemsById = new Map(items.map((item) => [item.id, item]))
+  const allocationsByItem = new Map(
+    budget.allocations.map((allocation) => [allocation.itemId, allocation])
+  )
+  const groupedItems = [...activeCategories, ...archivedCategories].map((category) => {
+    const groupItems = category.itemIds.flatMap((id) => {
+      const item = itemsById.get(id)
+      const allocation = allocationsByItem.get(id)
+      if (!item || !allocation) return []
+      const { planned, spent, carryover } = allocation
+      return [{ ...item, planned, spent, carryover, remaining: planned + carryover - spent }]
+    })
     return {
-      group,
-      label: GROUP_LABELS[group],
-      color: GROUP_COLORS[group],
+      ...category,
       items: groupItems,
-      planned: groupPlanned,
-      spent: groupSpent,
-      remaining: groupRemaining
-    }
-  }).filter((g) => g.items.length > 0 || true) // Show all groups
-
-  // Summary panel data
-  const itemBreakdown = GROUP_ORDER.map((grp) => {
-    const groupData = groupedItems.find((g) => g.group === grp)
-    return {
-      group: grp,
-      label: GROUP_LABELS[grp],
-      planned: groupData?.planned || 0,
-      spent: groupData?.spent || 0,
-      percentage:
-        budget.incomeTotal > 0 ? ((groupData?.planned || 0) / budget.incomeTotal) * 100 : 0
+      planned: groupItems.reduce((sum, item) => sum + item.planned, 0),
+      spent: groupItems.reduce((sum, item) => sum + item.spent, 0)
     }
   })
 
-  // Find selected item data for detail panel
-  const selectedItemData = selectedItem
-    ? groupedItems.flatMap((g) => g.items).find((i) => i.id === selectedItem)
-    : null
+  const itemBreakdown = groupedItems.map((category) => ({
+    group: category.id,
+    label: category.name,
+    color: category.color,
+    planned: category.planned,
+    spent: category.spent,
+    percentage: budget.incomeTotal > 0 ? (category.planned / budget.incomeTotal) * 100 : 0
+  }))
 
-  // Find selected income source data for detail panel
-  const selectedIncomeSourceData = selectedIncomeSource
-    ? incomeSources.find((s) => s.id === selectedIncomeSource)
-    : null
+  const openAddItem = (categoryId: string, location: string) => {
+    setNewItemCategory(categoryId)
+    setNewItemName('')
+    setItemError('')
+    setAddingItemIn(location)
+    if (location !== 'toolbar')
+      setExpandedGroups((previous) => ({ ...previous, [categoryId]: true }))
+  }
+
+  const handleAddItem = async () => {
+    if (savingItem || !newItemName.trim() || !newItemCategory) return
+    setSavingItem(true)
+    setItemError('')
+    try {
+      await onAddItem(newItemCategory, newItemName.trim())
+      setExpandedGroups((previous) => ({ ...previous, [newItemCategory]: true }))
+      setAddingItemIn(null)
+    } catch (err) {
+      setItemError(err instanceof Error ? err.message : 'Could not add the item.')
+    } finally {
+      setSavingItem(false)
+    }
+  }
+
+  const handleCategoryDragEnd = async ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return
+    const ids = activeCategories.map(({ id }) => id)
+    const from = ids.indexOf(String(active.id))
+    const to = ids.indexOf(String(over.id))
+    if (from === -1 || to === -1) return
+
+    await applyPanelChange(() =>
+      onChangeCategory({ type: 'reorder-categories', categoryIds: arrayMove(ids, from, to) })
+    )
+  }
+
+  const handleAddCategory = async () => {
+    if (!categoryDraft?.name.trim() || addingCategory) return
+    setAddingCategory(true)
+    await applyPanelChange(async () => {
+      await onChangeCategory({ type: 'add', ...categoryDraft })
+      setCategoryDraft(undefined)
+    })
+    setAddingCategory(false)
+  }
+
+  const moveItem = (itemId: string, categoryId: string) =>
+    applyPanelChange(async () => {
+      await onChangeCategory({ type: 'move-item', itemId, categoryId })
+      setExpandedGroups((previous) => ({ ...previous, [categoryId]: true }))
+    })
 
   const handleAddIncomeSource = async (): Promise<void> => {
     if (!newIncomeName || !newIncome) return
@@ -324,27 +329,281 @@ export function BudgetView({
     setNewIncome('')
   }
 
-  const handleUpdateIncomeSource = async (
-    id: string,
-    updates: Partial<IncomeSource>
-  ): Promise<void> => {
-    const updated = incomeSources.map((s) => (s.id === id ? { ...s, ...updates } : s))
-    await onUpdateIncomeSources(updated)
-  }
-
   const handleDeleteIncomeSource = async (id: string): Promise<void> => {
     const filtered = incomeSources.filter((s) => s.id !== id)
     if (filtered.length === 0) return // Don't allow deleting all sources
     await onUpdateIncomeSources(filtered)
   }
 
+  const renderItemForm = (chooseCategory = false) => (
+    <form
+      className="space-y-2 rounded-xl border bg-card p-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void handleAddItem()
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-32 flex-1 space-y-1">
+          <Label htmlFor="inline-item-name">Item name</Label>
+          <Input
+            id="inline-item-name"
+            autoFocus
+            value={newItemName}
+            disabled={savingItem}
+            onChange={(event) => setNewItemName(event.target.value)}
+          />
+        </div>
+        {chooseCategory && (
+          <div className="min-w-36 flex-1 space-y-1">
+            <Label htmlFor="inline-item-category">Category</Label>
+            <Select
+              value={newItemCategory}
+              onValueChange={setNewItemCategory}
+              disabled={savingItem}
+            >
+              <SelectTrigger id="inline-item-category">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {activeCategories.map(({ id, name }) => (
+                  <SelectItem key={id} value={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={savingItem}
+          onClick={() => setAddingItemIn(null)}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" disabled={savingItem || !newItemName.trim() || !newItemCategory}>
+          Save item
+        </Button>
+      </div>
+      {itemError && (
+        <p role="alert" className="text-sm text-destructive">
+          {itemError}
+        </p>
+      )}
+    </form>
+  )
+
+  const renderCategory = (group: (typeof groupedItems)[number], handle?: ReactNode) => (
+    <Card>
+      <Collapsible open={expandedGroups[group.id]} onOpenChange={() => toggleGroup(group.id)}>
+        <CardHeader className={cn(rowGrid, 'space-y-0 p-3')}>
+          <div className="flex min-w-0 items-center gap-1">
+            {handle}
+            <CollapsibleTrigger asChild>
+              <ExpandButton name={group.name} open={expandedGroups[group.id]} />
+            </CollapsibleTrigger>
+            {group.archived ? (
+              <span className="min-w-0 truncate text-sm font-medium">{group.name}</span>
+            ) : (
+              <>
+                <label
+                  className="relative grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent focus-within:outline-2 focus-within:outline-ring"
+                  title={`Change color for ${group.name}`}
+                >
+                  <span
+                    className="size-4 rounded-full ring-1 ring-border"
+                    style={{ backgroundColor: group.color }}
+                  />
+                  <input
+                    type="color"
+                    aria-label={`Change color for ${group.name}`}
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    value={group.color}
+                    onChange={(event) => {
+                      const color = event.target.value
+                      void applyPanelChange(() =>
+                        onChangeCategory({ type: 'edit', categoryId: group.id, color })
+                      )
+                    }}
+                  />
+                </label>
+                <BudgetInlineField
+                  className="flex-1"
+                  label={`Edit category name for ${group.name}`}
+                  value={group.name}
+                  maxLength={60}
+                  onSave={(name) => onChangeCategory({ type: 'edit', categoryId: group.id, name })}
+                />
+              </>
+            )}
+          </div>
+          <RowTotal label="Planned" value={group.planned} />
+          <RowTotal label="Spent" value={group.spent} />
+          <BudgetRowMenu
+            label={`Actions for category ${group.name}`}
+            actions={[
+              group.archived
+                ? {
+                    label: 'Restore category',
+                    onSelect: () =>
+                      void applyPanelChange(() =>
+                        onChangeCategory({ type: 'restore', categoryId: group.id })
+                      )
+                  }
+                : {
+                    label: 'Remove from future copies',
+                    destructive: true,
+                    onSelect: () =>
+                      void applyPanelChange(() =>
+                        onChangeCategory({ type: 'archive', categoryId: group.id })
+                      )
+                  }
+            ]}
+          />
+        </CardHeader>
+        <CollapsibleContent>
+          <CardContent className="px-0 pb-2 pt-0">
+            {group.items.length === 0 ? (
+              <p className="px-4 py-2 text-sm text-muted-foreground">No items yet</p>
+            ) : (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={(event) => handleItemDragEnd(event, group.id, group.itemIds)}
+                modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+              >
+                <SortableContext items={group.itemIds} strategy={verticalListSortingStrategy}>
+                  {group.items.map((item) => (
+                    <SortableBudgetEntry
+                      key={item.id}
+                      id={item.id}
+                      label={`Reorder item ${item.name}`}
+                    >
+                      {(itemHandle) => (
+                        <>
+                          <div className={cn(rowGrid, 'border-t px-3 py-1.5')}>
+                            <div className="flex min-w-0 items-center gap-1">
+                              {itemHandle}
+                              <BudgetInlineField
+                                className="flex-1"
+                                label={`Edit item name for ${item.name}`}
+                                value={item.name}
+                                onSave={(name) => onUpdateAllocation(item.id, { name })}
+                              />
+                              {item.carryover > 0 && (
+                                <Badge
+                                  variant="outline"
+                                  className="hidden shrink-0 sm:inline-flex"
+                                  title="Rollover"
+                                >
+                                  +{formatCurrency(item.carryover)}
+                                </Badge>
+                              )}
+                            </div>
+                            <BudgetInlineField
+                              amount
+                              label={`Edit planned amount for ${item.name}`}
+                              value={String(item.planned)}
+                              onSave={(value) =>
+                                onUpdateAllocation(item.id, { planned: Number(value) })
+                              }
+                            />
+                            <span
+                              className="truncate px-1.5 text-right text-sm tabular-nums"
+                              title={formatCurrency(item.spent)}
+                            >
+                              {formatCurrency(item.spent)}
+                            </span>
+                            <BudgetRowMenu
+                              label={`Actions for item ${item.name}`}
+                              moveTo={activeCategories
+                                .filter(({ id }) => id !== group.id)
+                                .map(({ id, name }) => ({
+                                  id,
+                                  label: name,
+                                  onSelect: () => void moveItem(item.id, id)
+                                }))}
+                              actions={[
+                                {
+                                  label:
+                                    selectedItem === item.id ? 'Hide activity' : 'View activity',
+                                  onSelect: () =>
+                                    setSelectedItem(selectedItem === item.id ? null : item.id)
+                                },
+                                {
+                                  label: item.rolloverEnabled
+                                    ? 'Disable rollover'
+                                    : 'Enable rollover',
+                                  onSelect: () =>
+                                    void applyPanelChange(() =>
+                                      onUpdateItem(item.id, {
+                                        rolloverEnabled: !item.rolloverEnabled
+                                      })
+                                    )
+                                },
+                                {
+                                  label: 'Remove item from budget',
+                                  destructive: true,
+                                  onSelect: () =>
+                                    void applyPanelChange(() => onRemoveFromBudget(item.id))
+                                }
+                              ]}
+                            />
+                          </div>
+                          {selectedItem === item.id && (
+                            <div className="mx-3 mb-2 h-[420px] overflow-hidden rounded-xl border">
+                              <CategoryDetailPanel
+                                item={item}
+                                transactions={transactions}
+                                items={items}
+                                learnedMappings={[]}
+                                currentMonth={currentMonth}
+                                onClose={() => setSelectedItem(null)}
+                                uncategorizedId={uncategorizedId}
+                                categoriesByItem={categoriesByItem}
+                                onUpdateTransaction={onUpdateTransaction}
+                                onDeleteTransaction={onDeleteTransaction}
+                                onAddTransaction={onAddTransaction}
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </SortableBudgetEntry>
+                  ))}
+                </SortableContext>
+              </DndContext>
+            )}
+            {!group.archived &&
+              (addingItemIn === group.id ? (
+                <div className="px-3 py-2">{renderItemForm()}</div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-3 mt-1 text-primary"
+                  onClick={() => openAddItem(group.id, group.id)}
+                >
+                  <Plus aria-hidden="true" />
+                  Add item
+                </Button>
+              ))}
+          </CardContent>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
+  )
+
   return (
-    <div className="flex gap-0 h-full">
+    <div className="@container/budget flex h-full min-w-0">
       {/* Left Column - Budget Editor */}
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Always-visible plan summary */}
         <div className="z-10 border-b bg-background/90 px-4 py-4 backdrop-blur-xl md:px-8">
-          <div className="flex flex-col gap-3 min-[1100px]:flex-row min-[1100px]:items-center min-[1100px]:justify-between">
+          <div className="flex flex-col gap-3 @min-[940px]/budget:flex-row @min-[940px]/budget:items-center @min-[940px]/budget:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
                 Monthly plan
@@ -357,21 +616,25 @@ export function BudgetView({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setNewItemGroup('NEEDS')
-                  setShowAddItemDialog(true)
-                }}
+                disabled={activeCategories.length === 0}
+                onClick={() =>
+                  openAddItem(
+                    (activeCategories.find(({ id }) => id === 'NEEDS') ?? activeCategories[0]).id,
+                    'toolbar'
+                  )
+                }
               >
                 <Plus className="h-4 w-4" />
                 Add item
               </Button>
+
               <Button size="sm" onClick={() => setShowQuickAddDialog(true)}>
                 <Receipt className="h-4 w-4" />
                 Add expense
               </Button>
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 min-[1100px]:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2 @min-[760px]/budget:grid-cols-4">
             <PlanMetric label="Income" value={budget.incomeTotal} />
             <PlanMetric label="Assigned" value={totalPlanned} />
             <PlanMetric label="Spent" value={totalSpent} />
@@ -396,333 +659,230 @@ export function BudgetView({
 
         {/* Scrollable Content */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4 pt-4 md:px-8 md:pb-8">
-          {/* Income Section */}
           <Card>
-            <Collapsible open={expandedGroups['INCOME']} onOpenChange={() => toggleGroup('INCOME')}>
-              <CollapsibleTrigger asChild>
-                <CardHeader className="cursor-pointer px-5 py-3.5 transition-colors hover:bg-muted/50">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="h-7 w-1 rounded-full bg-green-500" />
-                      <div>
-                        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                          Income for {formatMonth(parseMonthKey(currentMonth)).split(' ')[0]}
-                          {expandedGroups['INCOME'] ? (
-                            <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                          )}
-                        </CardTitle>
-                      </div>
-                    </div>
-                    <div className="flex items-center">
-                      <div className="w-28 text-right pr-2">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
-                          Planned
-                        </p>
-                        <p className="text-sm font-semibold tabular-nums">
-                          {formatCurrency(budget.incomeTotal)}
-                        </p>
-                      </div>
-                      <div className="w-28 text-right">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
-                          Received
-                        </p>
-                        <p className="text-sm font-semibold tabular-nums">
-                          {formatCurrency(totalReceived)}
-                        </p>
-                      </div>
-                      <div className="w-12" />
-                    </div>
-                  </div>
-                </CardHeader>
-              </CollapsibleTrigger>
+            <Collapsible open={expandedGroups.INCOME} onOpenChange={() => toggleGroup('INCOME')}>
+              <CardHeader className={cn(rowGrid, 'space-y-0 p-3')}>
+                <div className="flex min-w-0 items-center gap-1">
+                  <CollapsibleTrigger asChild>
+                    <ExpandButton name="income" open={expandedGroups.INCOME} />
+                  </CollapsibleTrigger>
+                  <CardTitle className="truncate text-sm">Income</CardTitle>
+                </div>
+                <RowTotal label="Planned" value={budget.incomeTotal} />
+                <RowTotal label="Received" value={totalReceived} />
+              </CardHeader>
               <CollapsibleContent>
-                <CardContent className="pt-0 pb-3 px-0 space-y-0">
+                <CardContent className="px-0 pb-2 pt-0">
                   <DndContext
                     sensors={sensors}
                     collisionDetection={closestCenter}
                     onDragEnd={handleIncomeDragEnd}
                     modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-                    measuring={{
-                      droppable: {
-                        strategy: MeasuringStrategy.Always
-                      }
-                    }}
                   >
                     <SortableContext
-                      items={incomeSources.map((s) => s.id)}
+                      items={incomeSources.map(({ id }) => id)}
                       strategy={verticalListSortingStrategy}
                     >
                       {incomeSources.map((source) => (
-                        <SortableIncomeRow
+                        <SortableBudgetEntry
                           key={source.id}
-                          source={source}
-                          canDelete={incomeSources.length > 1}
-                          isSelected={selectedIncomeSource === source.id}
-                          onSelect={() => {
-                            setSelectedIncomeSource(source.id)
-                            setSelectedItem(null)
-                          }}
-                          onUpdate={(updates) => handleUpdateIncomeSource(source.id, updates)}
-                          onDelete={() => handleDeleteIncomeSource(source.id)}
-                        />
+                          id={source.id}
+                          label={`Reorder income source ${source.name}`}
+                        >
+                          {(handle) => (
+                            <div className={cn(rowGrid, 'border-t px-3 py-1.5')}>
+                              <div className="flex min-w-0 items-center gap-1">
+                                {handle}
+                                <BudgetInlineField
+                                  className="flex-1"
+                                  label={`Edit income source ${source.name}`}
+                                  value={source.name}
+                                  onSave={(name) => onUpdateIncomeSource(source.id, { name })}
+                                />
+                              </div>
+                              <BudgetInlineField
+                                amount
+                                label={`Edit planned income for ${source.name}`}
+                                value={String(source.planned)}
+                                onSave={(value) =>
+                                  onUpdateIncomeSource(source.id, { planned: Number(value) })
+                                }
+                              />
+                              <BudgetInlineField
+                                amount
+                                label={`Edit received income for ${source.name}`}
+                                value={String(source.received)}
+                                onSave={(value) =>
+                                  onUpdateIncomeSource(source.id, { received: Number(value) })
+                                }
+                              />
+                              {incomeSources.length > 1 && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-8 text-muted-foreground hover:text-destructive"
+                                  aria-label={`Remove income source ${source.name}`}
+                                  onClick={() =>
+                                    applyPanelChange(() => handleDeleteIncomeSource(source.id))
+                                  }
+                                >
+                                  <Trash2 aria-hidden="true" />
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </SortableBudgetEntry>
                       ))}
                     </SortableContext>
                   </DndContext>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-primary hover:text-primary/80 ml-6 mt-2"
+                    className="ml-3 mt-1 text-primary"
                     onClick={() => setShowAddIncomeDialog(true)}
                   >
-                    <Plus className="h-4 w-4 mr-1" />
-                    Add Income
+                    <Plus aria-hidden="true" />
+                    Add income
                   </Button>
                 </CardContent>
               </CollapsibleContent>
             </Collapsible>
           </Card>
 
-          {/* Item Groups */}
-          {groupedItems.map((group) => (
-            <Card key={group.group}>
-              <Collapsible
-                open={expandedGroups[group.group]}
-                onOpenChange={() => toggleGroup(group.group)}
+          <section aria-labelledby="budget-categories-heading" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="budget-categories-heading" className="text-sm font-semibold">
+                Categories
+              </h2>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => setShowCategories(true)}>
+                  <ListTree aria-hidden="true" />
+                  Manage categories
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCategoryDraft({ name: '', color: '#3b82f6' })}
+                >
+                  <Plus aria-hidden="true" />
+                  Add category
+                </Button>
+              </div>
+            </div>
+
+            {panelError && (
+              <p role="alert" className="text-sm text-destructive">
+                {panelError}
+              </p>
+            )}
+            {categoryDraft && (
+              <form
+                className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void handleAddCategory()
+                }}
               >
-                <CollapsibleTrigger asChild>
-                  <CardHeader className="cursor-pointer px-5 py-3.5 transition-colors hover:bg-muted/50">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={cn('h-7 w-1 rounded-full', GROUP_COLOR_CLASS[group.group])}
-                        />
-                        <div>
-                          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                            {group.label}
-                            {expandedGroups[group.group] ? (
-                              <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                            )}
-                          </CardTitle>
-                        </div>
-                      </div>
-                      <div className="flex items-center">
-                        <div className="w-28 text-right pr-2">
-                          <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
-                            Planned
-                          </p>
-                          <p className="text-sm font-semibold tabular-nums">
-                            {formatCurrency(group.planned)}
-                          </p>
-                        </div>
-                        <div className="w-28 text-right">
-                          <p className="text-[10px] text-muted-foreground uppercase tracking-wide">
-                            Spent
-                          </p>
-                          <p
-                            className={cn(
-                              'text-sm font-semibold tabular-nums',
-                              group.spent > 0 ? 'text-primary' : 'text-green-600'
-                            )}
-                          >
-                            {formatCurrency(group.spent)}
-                          </p>
-                        </div>
-                        <div className="w-12" />
-                      </div>
-                    </div>
-                  </CardHeader>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <CardContent className="pt-0 pb-3 px-0 space-y-0">
-                    {group.items.length === 0 ? (
-                      <p className="text-sm text-muted-foreground py-4 text-center italic">
-                        No items yet
-                      </p>
-                    ) : (
-                      <DndContext
-                        sensors={sensors}
-                        collisionDetection={closestCenter}
-                        onDragEnd={(event) => handleDragEnd(event, group.group)}
-                        modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-                        measuring={{
-                          droppable: {
-                            strategy: MeasuringStrategy.Always
-                          }
-                        }}
+                <div className="min-w-28 flex-1 space-y-1">
+                  <Label htmlFor="inline-new-category">Category name</Label>
+                  <Input
+                    id="inline-new-category"
+                    autoFocus
+                    maxLength={60}
+                    value={categoryDraft.name}
+                    onChange={(event) =>
+                      setCategoryDraft({ ...categoryDraft, name: event.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="inline-new-category-color">Color</Label>
+                  <Input
+                    id="inline-new-category-color"
+                    type="color"
+                    className="w-14 p-1"
+                    value={categoryDraft.color}
+                    onChange={(event) =>
+                      setCategoryDraft({ ...categoryDraft, color: event.target.value })
+                    }
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={addingCategory}
+                  onClick={() => setCategoryDraft(undefined)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={addingCategory || !categoryDraft.name.trim()}>
+                  Save category
+                </Button>
+              </form>
+            )}
+            {addingItemIn === 'toolbar' && renderItemForm(true)}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCorners}
+              onDragEnd={handleCategoryDragEnd}
+              modifiers={[restrictToVerticalAxis]}
+            >
+              <SortableContext
+                items={activeCategories.map(({ id }) => id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="space-y-3">
+                  {groupedItems
+                    .filter((group) => !group.archived)
+                    .map((group) => (
+                      <SortableBudgetEntry
+                        key={group.id}
+                        id={group.id}
+                        label={`Reorder category ${group.name}`}
                       >
-                        <SortableContext
-                          items={group.items.map((i) => i.id)}
-                          strategy={verticalListSortingStrategy}
-                        >
-                          {group.items.map((item) => (
-                            <SortableItemRow
-                              key={item.id}
-                              item={item}
-                              isSelected={selectedItem === item.id}
-                              onSelect={() => {
-                                setSelectedItem(item.id)
-                                setSelectedIncomeSource(null)
-                              }}
-                              onUpdateName={async (name) => {
-                                await onUpdateItem(item.id, { name })
-                              }}
-                              onUpdatePlanned={(planned) => onUpdateAllocation(item.id, planned)}
-                              onToggleRollover={async (enabled) => {
-                                await onUpdateItem(item.id, { rolloverEnabled: enabled })
-                              }}
-                              onRemoveFromBudget={async () => {
-                                await onRemoveFromBudget(item.id)
-                              }}
-                            />
-                          ))}
-                        </SortableContext>
-                      </DndContext>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-primary hover:text-primary/80 ml-6 mt-2"
-                      onClick={() => {
-                        setNewItemGroup(group.group)
-                        setShowAddItemDialog(true)
-                      }}
-                    >
-                      <Plus className="h-4 w-4 mr-1" />
-                      Add Item
-                    </Button>
-                  </CardContent>
-                </CollapsibleContent>
-              </Collapsible>
-            </Card>
-          ))}
+                        {(handle) => renderCategory(group, handle)}
+                      </SortableBudgetEntry>
+                    ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+            {archivedCategories.length > 0 && (
+              <details className="space-y-3 rounded-xl border p-3">
+                <summary className="cursor-pointer text-sm font-medium">Removed categories</summary>
+                {groupedItems
+                  .filter((group) => group.archived)
+                  .map((group) => (
+                    <Fragment key={group.id}>{renderCategory(group)}</Fragment>
+                  ))}
+              </details>
+            )}
+          </section>
         </div>
       </div>
 
-      {/* Right Column - Detail Panel or Summary */}
-      <div className="hidden w-[380px] border-l bg-muted/30 lg:block">
-        {selectedItemData ? (
-          <CategoryDetailPanel
-            item={selectedItemData}
-            transactions={transactions}
-            items={items}
-            learnedMappings={[]}
-            currentMonth={currentMonth}
-            onClose={() => setSelectedItem(null)}
-            onUpdateTransaction={onUpdateTransaction}
-            onDeleteTransaction={onDeleteTransaction}
-            onUpdateItem={onUpdateItem}
-            onAddTransaction={onAddTransaction}
-          />
-        ) : selectedIncomeSourceData ? (
-          <IncomeDetailPanel
-            incomeSource={selectedIncomeSourceData}
-            onClose={() => setSelectedIncomeSource(null)}
-            onUpdate={(updates) => handleUpdateIncomeSource(selectedIncomeSourceData.id, updates)}
-          />
-        ) : (
-          <BudgetSummaryPanel
-            incomeTotal={budget.incomeTotal}
-            totalPlanned={totalPlanned}
-            totalSpent={budget.computed.totalSpentCategorized}
-            leftToBudget={leftToBudget}
-            categoryBreakdown={itemBreakdown}
-            transactions={transactions}
-            items={items}
-            currentMonth={currentMonth}
-          />
-        )}
+      <div className="hidden w-[320px] shrink-0 border-l bg-muted/30 @min-[900px]/budget:block">
+        <BudgetSummaryPanel
+          incomeTotal={budget.incomeTotal}
+          totalPlanned={totalPlanned}
+          totalSpent={budget.computed.totalSpentCategorized}
+          leftToBudget={leftToBudget}
+          categoryBreakdown={itemBreakdown}
+          categoriesByItem={categoriesByItem}
+          transactions={transactions}
+          items={items}
+          currentMonth={currentMonth}
+        />
       </div>
-
-      {/* Floating Add Button */}
-      <Button
-        size="lg"
-        className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg lg:hidden z-50"
-        onClick={() => setShowQuickAddDialog(true)}
-      >
-        <Plus className="h-6 w-6" />
-      </Button>
 
       {/* Dialogs */}
 
-      <Dialog
-        open={showAddItemDialog}
-        onOpenChange={(open) => {
-          setShowAddItemDialog(open)
-          if (!open) {
-            setNewItemName('')
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-[340px]">
-          <DialogHeader>
-            <DialogTitle>Add budget item</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="new-item-name">Name</Label>
-              <Input
-                id="new-item-name"
-                placeholder="e.g., Internet, Childcare"
-                value={newItemName}
-                onChange={(e) => setNewItemName(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && newItemName.trim()) {
-                    const createdItem = await onAddItem({
-                      name: newItemName.trim(),
-                      group: newItemGroup,
-                      rolloverEnabled: false,
-                      sortOrder: 0
-                    })
-                    await onUpdateAllocation(createdItem.id, 0)
-                    setShowAddItemDialog(false)
-                    setNewItemName('')
-                  }
-                }}
-                autoFocus
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-item-group">Group</Label>
-              <Select value={newItemGroup} onValueChange={(value: Group) => setNewItemGroup(value)}>
-                <SelectTrigger id="new-item-group">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {GROUP_ORDER.map((group) => (
-                    <SelectItem key={group} value={group}>
-                      {GROUP_LABELS[group]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              disabled={!newItemName.trim()}
-              onClick={async () => {
-                if (newItemName.trim()) {
-                  const createdItem = await onAddItem({
-                    name: newItemName.trim(),
-                    group: newItemGroup,
-                    rolloverEnabled: false,
-                    sortOrder: 0
-                  })
-                  await onUpdateAllocation(createdItem.id, 0)
-                }
-                setShowAddItemDialog(false)
-                setNewItemName('')
-              }}
-            >
-              Add
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {showCategories && (
+        <BudgetCategoriesDialog
+          categories={categories}
+          onChange={onChangeCategory}
+          onClose={() => setShowCategories(false)}
+        />
+      )}
 
       <Dialog open={showAddIncomeDialog} onOpenChange={setShowAddIncomeDialog}>
         <DialogContent>
@@ -829,19 +989,21 @@ export function BudgetView({
                     <SelectValue placeholder="Select an item" />
                   </SelectTrigger>
                   <SelectContent>
-                    {groupedItems.map((group) =>
-                      group.items.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-2 h-2 rounded-full"
-                              style={{ backgroundColor: group.color }}
-                            />
-                            {item.name}
-                          </div>
-                        </SelectItem>
-                      ))
-                    )}
+                    {groupedItems
+                      .filter((group) => !group.archived)
+                      .map((group) =>
+                        group.items.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            <div className="flex items-center gap-2">
+                              <div
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: group.color }}
+                              />
+                              {item.name}
+                            </div>
+                          </SelectItem>
+                        ))
+                      )}
                   </SelectContent>
                 </Select>
               </div>
@@ -874,36 +1036,6 @@ export function BudgetView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <Dialog open={showDeleteItemDialog} onOpenChange={setShowDeleteItemDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Item</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to permanently delete &quot;{itemToDelete?.name}&quot;? This
-              will remove the item and all its allocations from all budgets. This action cannot be
-              undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteItemDialog(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={async () => {
-                if (itemToDelete) {
-                  await onDeleteItem(itemToDelete.id)
-                  setShowDeleteItemDialog(false)
-                  setItemToDelete(null)
-                }
-              }}
-            >
-              Delete Item
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -932,607 +1064,37 @@ function PlanMetric({ label, value, valueClassName }: PlanMetricProps): React.JS
   )
 }
 
-// Income Row Component
-interface IncomeRowProps {
-  source: IncomeSource
-  canDelete: boolean
-  isSelected: boolean
-  onSelect: () => void
-  onUpdate: (updates: Partial<IncomeSource>) => void
-  onDelete: () => void
-  dragHandleProps?: {
-    attributes: DraggableAttributes
-    listeners: DraggableSyntheticListeners
-  }
-}
+const rowGrid =
+  'grid grid-cols-[minmax(0,1fr)_minmax(4.6rem,0.28fr)_minmax(4.6rem,0.28fr)_2rem] items-center gap-1.5'
 
-// Sortable wrapper for income row
-function SortableIncomeRow(props: Omit<IncomeRowProps, 'dragHandleProps'>): React.JSX.Element {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: props.source.id
-  })
-
-  const nodeRef = useRef<HTMLDivElement | null>(null)
-  const assignRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      setNodeRef(node)
-      nodeRef.current = node
-    },
-    [setNodeRef]
-  )
-
-  useEffect(() => {
-    const node = nodeRef.current
-    if (!node) return
-    node.style.transform = CSS.Transform.toString(transform) ?? ''
-    node.style.transition = transition ?? 'transform 200ms cubic-bezier(0.25, 1, 0.5, 1)'
-    node.style.opacity = isDragging ? '0.9' : '1'
-    node.style.zIndex = isDragging ? '50' : '0'
-    node.style.position = 'relative'
-    node.style.boxShadow = isDragging ? '0 4px 12px rgba(0, 0, 0, 0.15)' : 'none'
-    node.style.backgroundColor = isDragging ? 'hsl(var(--background))' : ''
-    node.style.borderRadius = isDragging ? '6px' : ''
-  }, [transform, transition, isDragging])
-
-  return (
-    <div ref={assignRef}>
-      <IncomeRow {...props} dragHandleProps={{ attributes, listeners }} />
-    </div>
-  )
-}
-
-function IncomeRow({
-  source,
-  canDelete,
-  isSelected,
-  onSelect,
-  onUpdate,
-  onDelete,
-  dragHandleProps
-}: IncomeRowProps) {
-  const [editingName, setEditingName] = useState(false)
-  const [nameValue, setNameValue] = useState(source.name)
-  const [editingPlanned, setEditingPlanned] = useState(false)
-  const [editingReceived, setEditingReceived] = useState(false)
-  const [plannedValue, setPlannedValue] = useState(source.planned.toString())
-  const [receivedValue, setReceivedValue] = useState(source.received.toString())
-
-  const handleSaveName = () => {
-    const trimmed = nameValue.trim()
-    if (trimmed && trimmed !== source.name) {
-      onUpdate({ name: trimmed })
-    } else {
-      setNameValue(source.name)
-    }
-    setEditingName(false)
-  }
-
-  const handleSavePlanned = () => {
-    const value = parseFloat(plannedValue) || 0
-    if (value >= 0) {
-      onUpdate({ planned: value })
-    }
-    setEditingPlanned(false)
-  }
-
-  const handleSaveReceived = () => {
-    const value = parseFloat(receivedValue) || 0
-    if (value >= 0) {
-      onUpdate({ received: value })
-    }
-    setEditingReceived(false)
-  }
-
-  return (
-    <div
-      className={cn(
-        'group flex items-center justify-between py-3 px-6 transition-colors border-b border-border/30 last:border-b-0 cursor-pointer',
-        isSelected ? 'bg-primary/10' : 'hover:bg-muted/50'
-      )}
-      onClick={onSelect}
-    >
-      <div className="flex items-center gap-3 flex-1 min-w-0">
-        {/* Drag handle */}
-        {dragHandleProps && (
-          <button
-            {...dragHandleProps.attributes}
-            {...dragHandleProps.listeners}
-            className="cursor-grab active:cursor-grabbing p-1 -ml-2 text-muted-foreground/50 hover:text-muted-foreground touch-none"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
-        )}
-        {editingName ? (
-          <Input
-            type="text"
-            value={nameValue}
-            onChange={(e) => setNameValue(e.target.value)}
-            onBlur={handleSaveName}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleSaveName()
-              if (e.key === 'Escape') {
-                setNameValue(source.name)
-                setEditingName(false)
-              }
-            }}
-            className="h-8 max-w-[200px]"
-            autoFocus
-          />
-        ) : (
-          <button
-            onClick={() => {
-              setNameValue(source.name)
-              setEditingName(true)
-            }}
-            className="font-medium truncate hover:bg-muted px-2 py-1 rounded transition-colors text-left"
-          >
-            {source.name}
-          </button>
-        )}
-      </div>
-      <div className="flex items-center">
-        <div className="w-28 text-right pr-2">
-          {editingPlanned ? (
-            <Input
-              type="text"
-              inputMode="decimal"
-              value={plannedValue}
-              onChange={(e) => {
-                const val = e.target.value.replace(/[^0-9.]/g, '')
-                setPlannedValue(val)
-              }}
-              onBlur={handleSavePlanned}
-              onKeyDown={(e) => e.key === 'Enter' && handleSavePlanned()}
-              className="h-8 text-right"
-              autoFocus
-            />
-          ) : (
-            <button
-              onClick={() => {
-                setPlannedValue(source.planned.toString())
-                setEditingPlanned(true)
-              }}
-              className="hover:bg-muted pl-2 py-1 rounded transition-colors"
-            >
-              {formatCurrency(source.planned)}
-            </button>
-          )}
-        </div>
-        <div className="w-28 text-right">
-          {editingReceived ? (
-            <Input
-              type="text"
-              inputMode="decimal"
-              value={receivedValue}
-              onChange={(e) => {
-                const val = e.target.value.replace(/[^0-9.]/g, '')
-                setReceivedValue(val)
-              }}
-              onBlur={handleSaveReceived}
-              onKeyDown={(e) => e.key === 'Enter' && handleSaveReceived()}
-              className="h-8 text-right"
-              autoFocus
-            />
-          ) : (
-            <button
-              onClick={() => {
-                setReceivedValue(source.received.toString())
-                setEditingReceived(true)
-              }}
-              className="hover:bg-muted pl-2 py-1 rounded transition-colors"
-            >
-              {formatCurrency(source.received)}
-            </button>
-          )}
-        </div>
-        {/* Action buttons - matching ItemRow structure */}
-        <div className="w-12 flex items-center justify-end">
-          {canDelete && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
-              onClick={onDelete}
-              title="Delete Income"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// Item Row Component
-interface ItemRowProps {
-  item: {
-    id: string
+const ExpandButton = forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<'button'> & {
     name: string
-    planned: number
-    spent: number
-    carryover: number
-    remaining: number
-    rolloverEnabled: boolean
+    open?: boolean
   }
-  isSelected: boolean
-  onSelect: () => void
-  onUpdateName: (name: string) => void
-  onUpdatePlanned: (planned: number) => void
-  onToggleRollover: (enabled: boolean) => void
-  onRemoveFromBudget: () => void
-  dragHandleProps?: {
-    attributes: DraggableAttributes
-    listeners: DraggableSyntheticListeners
-  }
-}
+>(({ name, open, ...props }, ref) => (
+  <Button
+    ref={ref}
+    {...props}
+    variant="ghost"
+    size="icon"
+    className="size-7 shrink-0 text-muted-foreground"
+    aria-label={`${open ? 'Collapse' : 'Expand'} ${name}`}
+  >
+    <ChevronDown aria-hidden="true" className={cn('transition-transform', open && 'rotate-180')} />
+  </Button>
+))
+ExpandButton.displayName = 'ExpandButton'
 
-// Sortable wrapper component
-function SortableItemRow(props: Omit<ItemRowProps, 'dragHandleProps'>): React.JSX.Element {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: props.item.id
-  })
-
-  const nodeRef = useRef<HTMLDivElement | null>(null)
-  const assignRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      setNodeRef(node)
-      nodeRef.current = node
-    },
-    [setNodeRef]
-  )
-
-  useEffect(() => {
-    const node = nodeRef.current
-    if (!node) return
-    node.style.transform = CSS.Transform.toString(transform) ?? ''
-    node.style.transition = transition ?? 'transform 200ms cubic-bezier(0.25, 1, 0.5, 1)'
-    node.style.opacity = isDragging ? '0.9' : '1'
-    node.style.zIndex = isDragging ? '50' : '0'
-    node.style.position = 'relative'
-    node.style.boxShadow = isDragging ? '0 4px 12px rgba(0, 0, 0, 0.15)' : 'none'
-    node.style.backgroundColor = isDragging ? 'hsl(var(--background))' : ''
-    node.style.borderRadius = isDragging ? '6px' : ''
-  }, [transform, transition, isDragging])
-
+function RowTotal({ label, value }: { label: string; value: number }) {
+  const amount = formatCurrency(value)
   return (
-    <div ref={assignRef}>
-      <ItemRow {...props} dragHandleProps={{ attributes, listeners }} />
-    </div>
-  )
-}
-
-function ItemRow({
-  item,
-  isSelected,
-  onSelect,
-  onUpdateName,
-  onUpdatePlanned,
-  onToggleRollover,
-  onRemoveFromBudget,
-  dragHandleProps
-}: ItemRowProps): React.JSX.Element {
-  const [editingName, setEditingName] = useState(false)
-  const [nameValue, setNameValue] = useState(item.name)
-  const [editingPlanned, setEditingPlanned] = useState(false)
-  const [plannedValue, setPlannedValue] = useState(item.planned.toString())
-
-  const handleSaveName = (): void => {
-    const trimmed = nameValue.trim()
-    if (trimmed && trimmed !== item.name) {
-      onUpdateName(trimmed)
-    } else {
-      setNameValue(item.name)
-    }
-    setEditingName(false)
-  }
-
-  const handleSavePlanned = (): void => {
-    const value = parseFloat(plannedValue) || 0
-    if (value >= 0) {
-      onUpdatePlanned(value)
-    }
-    setEditingPlanned(false)
-  }
-
-  return (
-    <div
-      className={cn(
-        'group flex items-center justify-between py-3 px-6 transition-colors border-b border-border/30 last:border-b-0 cursor-pointer',
-        isSelected ? 'bg-primary/10' : 'hover:bg-muted/50'
-      )}
-      onClick={onSelect}
-    >
-      <div className="flex items-center gap-3 flex-1 min-w-0">
-        {/* Drag handle */}
-        {dragHandleProps && (
-          <button
-            {...dragHandleProps.attributes}
-            {...dragHandleProps.listeners}
-            className="cursor-grab active:cursor-grabbing p-1 -ml-2 text-muted-foreground/50 hover:text-muted-foreground touch-none"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
-        )}
-        {editingName ? (
-          <Input
-            type="text"
-            value={nameValue}
-            onChange={(e) => setNameValue(e.target.value)}
-            onBlur={handleSaveName}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Enter') handleSaveName()
-              if (e.key === 'Escape') {
-                setNameValue(item.name)
-                setEditingName(false)
-              }
-            }}
-            onClick={(e) => e.stopPropagation()}
-            className="h-8 max-w-[200px]"
-            autoFocus
-          />
-        ) : (
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              setNameValue(item.name)
-              setEditingName(true)
-            }}
-            className="font-medium truncate hover:bg-muted px-2 py-1 rounded transition-colors text-left"
-          >
-            {item.name}
-          </button>
-        )}
-        {item.carryover > 0 && (
-          <Badge variant="outline" className="text-xs">
-            +{formatCurrency(item.carryover)}
-          </Badge>
-        )}
-        <button
-          onClick={(e) => {
-            e.stopPropagation()
-            onToggleRollover(!item.rolloverEnabled)
-          }}
-          className={cn(
-            'p-1 rounded transition-colors',
-            item.rolloverEnabled
-              ? 'text-primary hover:text-primary/80'
-              : 'text-muted-foreground/40 hover:text-muted-foreground'
-          )}
-          title={
-            item.rolloverEnabled
-              ? 'Rollover enabled - click to disable'
-              : 'Click to enable rollover'
-          }
-        >
-          <RefreshCcw className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      <div className="flex items-center">
-        <div className="w-28 text-right pr-2">
-          {editingPlanned ? (
-            <Input
-              type="text"
-              inputMode="decimal"
-              value={plannedValue}
-              onChange={(e) => {
-                const val = e.target.value.replace(/[^0-9.]/g, '')
-                setPlannedValue(val)
-              }}
-              onBlur={handleSavePlanned}
-              onKeyDown={(e) => {
-                e.stopPropagation()
-                if (e.key === 'Enter') handleSavePlanned()
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="h-8 text-right"
-              autoFocus
-            />
-          ) : (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setPlannedValue(item.planned.toString())
-                setEditingPlanned(true)
-              }}
-              className="hover:bg-muted pl-2 py-1 rounded transition-colors"
-            >
-              {formatCurrency(item.planned)}
-            </button>
-          )}
-        </div>
-        <div className="w-28 text-right">
-          <span className={cn('font-medium', item.spent > 0 ? 'text-primary' : 'text-green-600')}>
-            {formatCurrency(item.spent)}
-          </span>
-        </div>
-        {/* Action button */}
-        <div className="w-12 flex items-center justify-end">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
-            onClick={(e) => {
-              e.stopPropagation()
-              onRemoveFromBudget()
-            }}
-            title="Remove from this month's budget"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// Income Detail Panel Component
-interface IncomeDetailPanelProps {
-  incomeSource: IncomeSource
-  onClose: () => void
-  onUpdate: (updates: Partial<IncomeSource>) => void
-}
-
-function IncomeDetailPanel({
-  incomeSource,
-  onClose,
-  onUpdate
-}: IncomeDetailPanelProps): React.JSX.Element {
-  const [editingPlanned, setEditingPlanned] = useState(false)
-  const [editingReceived, setEditingReceived] = useState(false)
-  const [plannedValue, setPlannedValue] = useState(incomeSource.planned.toString())
-  const [receivedValue, setReceivedValue] = useState(incomeSource.received.toString())
-
-  const remaining = incomeSource.planned - incomeSource.received
-  const receivedPercentage =
-    incomeSource.planned > 0
-      ? Math.min((incomeSource.received / incomeSource.planned) * 100, 100)
-      : 0
-
-  const handleSavePlanned = () => {
-    const value = parseFloat(plannedValue) || 0
-    if (value >= 0) {
-      onUpdate({ planned: value })
-    }
-    setEditingPlanned(false)
-  }
-
-  const handleSaveReceived = () => {
-    const value = parseFloat(receivedValue) || 0
-    if (value >= 0) {
-      onUpdate({ received: value })
-    }
-    setEditingReceived(false)
-  }
-
-  return (
-    <div className="h-full flex flex-col bg-background border-l">
-      {/* Green Header for Income */}
-      <div className="relative px-6 pt-6 pb-8 text-white bg-gradient-to-br from-emerald-500 to-emerald-600">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="absolute top-4 right-4 text-white/80 hover:text-white hover:bg-white/20"
-          onClick={onClose}
-        >
-          <X className="h-5 w-5" />
-        </Button>
-
-        <div className="space-y-4">
-          <div>
-            <h2 className="text-2xl font-bold">{incomeSource.name}</h2>
-            <p className="text-white/70 text-sm mt-0.5">
-              {formatCurrency(incomeSource.received)} of {formatCurrency(incomeSource.planned)}{' '}
-              received
-            </p>
-          </div>
-
-          {/* Progress bar */}
-          <div className="space-y-2">
-            <progress
-              value={receivedPercentage}
-              max={100}
-              className="h-2 w-full overflow-hidden rounded-full bg-white/20 [--bar-bg:theme(colors.white)] [--bar-radius:9999px] [--bar-height:0.5rem] [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-[color:var(--bar-bg)] [&::-webkit-progress-value]:rounded-full [&::-moz-progress-bar]:bg-[color:var(--bar-bg)] [&::-moz-progress-bar]:rounded-full"
-            />
-          </div>
-
-          <div className="flex items-baseline justify-between pt-2">
-            <span className="text-white/70 text-sm">Remaining</span>
-            <span className="text-3xl font-bold tracking-tight">{formatCurrency(remaining)}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {/* Planned Amount */}
-        <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">Expected Amount</Label>
-          {editingPlanned ? (
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                $
-              </span>
-              <Input
-                type="text"
-                inputMode="decimal"
-                value={plannedValue}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/[^0-9.]/g, '')
-                  setPlannedValue(val)
-                }}
-                onBlur={handleSavePlanned}
-                onKeyDown={(e) => e.key === 'Enter' && handleSavePlanned()}
-                className="pl-7 text-lg"
-                autoFocus
-              />
-            </div>
-          ) : (
-            <button
-              onClick={() => {
-                setPlannedValue(incomeSource.planned.toString())
-                setEditingPlanned(true)
-              }}
-              className="w-full text-left text-2xl font-semibold hover:bg-muted px-3 py-2 rounded-lg transition-colors"
-            >
-              {formatCurrency(incomeSource.planned)}
-            </button>
-          )}
-        </div>
-
-        {/* Received Amount */}
-        <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">Received Amount</Label>
-          {editingReceived ? (
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                $
-              </span>
-              <Input
-                type="text"
-                inputMode="decimal"
-                value={receivedValue}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/[^0-9.]/g, '')
-                  setReceivedValue(val)
-                }}
-                onBlur={handleSaveReceived}
-                onKeyDown={(e) => e.key === 'Enter' && handleSaveReceived()}
-                className="pl-7 text-lg"
-                autoFocus
-              />
-            </div>
-          ) : (
-            <button
-              onClick={() => {
-                setReceivedValue(incomeSource.received.toString())
-                setEditingReceived(true)
-              }}
-              className="w-full text-left text-2xl font-semibold text-green-600 hover:bg-muted px-3 py-2 rounded-lg transition-colors"
-            >
-              {formatCurrency(incomeSource.received)}
-            </button>
-          )}
-        </div>
-
-        {/* Status indicator */}
-        <div className="pt-4 border-t">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Status</span>
-            <Badge
-              variant={incomeSource.received >= incomeSource.planned ? 'default' : 'secondary'}
-              className={cn(
-                incomeSource.received >= incomeSource.planned && 'bg-green-500 hover:bg-green-600'
-              )}
-            >
-              {incomeSource.received >= incomeSource.planned ? 'Fully Received' : 'Pending'}
-            </Badge>
-          </div>
-        </div>
-      </div>
+    <div className="min-w-0 px-1.5 text-right">
+      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className="truncate text-sm font-semibold tabular-nums" title={amount}>
+        {amount}
+      </p>
     </div>
   )
 }

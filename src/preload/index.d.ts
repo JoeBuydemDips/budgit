@@ -6,6 +6,9 @@ import type {
   AppSettings,
   Transaction,
   Budget,
+  BudgetAllocationUpdate,
+  IncomeSourceUpdate,
+  BudgetCategoryChange,
   Allocation,
   IncomeSource,
   ChatMessage,
@@ -39,6 +42,18 @@ interface BudgetAPI {
   getBudgetsWithSpent: () => Promise<Budget[]>
   getBudgetWithSpent: (month: string) => Promise<BudgetWithComputed | null>
   createBudget: (month: string, incomeTotal: number, copyFromMonth?: string) => Promise<Budget>
+  addItemToBudget: (month: string, categoryId: string, name: string) => Promise<BudgetItem>
+  changeBudgetCategory: (month: string, change: BudgetCategoryChange) => Promise<void>
+  updateBudgetAllocation: (
+    month: string,
+    itemId: string,
+    changes: BudgetAllocationUpdate
+  ) => Promise<void>
+  updateBudgetIncomeSource: (
+    month: string,
+    sourceId: string,
+    changes: IncomeSourceUpdate
+  ) => Promise<void>
   updateBudget: (
     month: string,
     updates: {
