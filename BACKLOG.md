@@ -15,3 +15,9 @@
 
 - Review the rest of Budgit for confusing steps, inconsistent controls, and layouts that become crowded in smaller windows.
 - Prioritize improvements that make everyday budgeting and transaction review easier, with clear labels, accessible controls, and consistent feedback.
+
+## Documentation site and README
+
+- Build a user-facing documentation site with step-by-step instructions for common tasks such as creating and copying a budget, jumping to a saved month, managing categories, and recording expenses.
+- Use Playwright where it fits or computer use for native Electron flows to capture screenshots from a sample database. Keep real financial data and credentials out of screenshots and GIFs.
+- Simplify the README so readers can quickly see what Budgit does, how to get started, and where to find the guides. Include one or two screenshots or short GIFs that show the app in use.
