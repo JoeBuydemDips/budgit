@@ -30,7 +30,7 @@ function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showBudgetManager, setShowBudgetManager] = useState(false)
   const { currentMonth, setCurrentMonth, goToPreviousMonth, goToNextMonth } = useCurrentMonth()
-  const { items, addItem, updateItem, deleteItem, reorderItems } = useItems()
+  const { items, loading: itemsLoading, addItem, updateItem, deleteItem, reorderItems } = useItems()
   const { budgets, loading: budgetsLoading, refresh: refreshBudgets } = useBudgetIndex()
   const {
     budget,
@@ -112,9 +112,13 @@ function App(): React.JSX.Element {
     incomeTotal: number,
     copyFromMonth?: string
   ) => {
-    await window.api.createBudget(month, incomeTotal, copyFromMonth)
+    if (month === currentMonth) {
+      await createBudget(incomeTotal, copyFromMonth)
+    } else {
+      await window.api.createBudget(month, incomeTotal, copyFromMonth)
+      setCurrentMonth(month)
+    }
     await refreshBudgets()
-    setCurrentMonth(month)
   }
 
   const handleDeleteBudget = async (month: string) => {
@@ -166,7 +170,9 @@ function App(): React.JSX.Element {
                   transactions={transactions}
                   loading={budgetLoading}
                   currentMonth={currentMonth}
-                  onCreateBudget={createBudget}
+                  budgets={budgets}
+                  creationLoading={budgetsLoading || itemsLoading}
+                  onCreateBudget={handleCreateBudgetForMonth}
                   onUpdateAllocation={handleUpdateAllocation}
                   onUpdateIncomeSources={handleUpdateIncomeSources}
                   onAddItem={addItem}
@@ -226,7 +232,9 @@ function App(): React.JSX.Element {
         open={showBudgetManager}
         onOpenChange={setShowBudgetManager}
         budgets={budgets}
+        items={items}
         loading={budgetsLoading}
+        itemsLoading={itemsLoading}
         currentMonth={currentMonth}
         onSelectMonth={handleSelectMonth}
         onCreate={handleCreateBudgetForMonth}

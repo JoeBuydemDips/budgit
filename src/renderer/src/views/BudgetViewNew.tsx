@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Plus,
   ChevronDown,
   ChevronUp,
   Trash2,
-  Sparkles,
   RefreshCcw,
   GripVertical,
   X,
@@ -32,7 +31,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { cn, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
-import { useBudgetIndex } from '@/hooks/useBudget'
+import { BudgetCreationForm } from '@/components/BudgetCreationForm'
 import { CategoryDetailPanel } from '@/components/CategoryDetailPanel'
 import { BudgetSummaryPanel } from '@/components/BudgetSummaryPanel'
 import {
@@ -57,6 +56,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifiers'
 import type {
+  Budget,
   BudgetWithComputed,
   BudgetItem,
   Group,
@@ -81,7 +81,9 @@ interface BudgetViewProps {
   transactions: Transaction[]
   loading: boolean
   currentMonth: string
-  onCreateBudget: (incomeTotal: number, copyFromMonth?: string) => Promise<void>
+  budgets: Budget[]
+  creationLoading: boolean
+  onCreateBudget: (month: string, incomeTotal: number, copyFromMonth?: string) => Promise<void>
   onUpdateAllocation: (itemId: string, planned: number) => Promise<void>
   onUpdateIncomeSources: (sources: IncomeSource[]) => Promise<void>
   onAddItem: (item: Omit<BudgetItem, 'id'>) => Promise<BudgetItem>
@@ -125,6 +127,8 @@ export function BudgetView({
   transactions,
   loading,
   currentMonth,
+  budgets,
+  creationLoading,
   onCreateBudget,
   onUpdateAllocation,
   onUpdateIncomeSources,
@@ -137,8 +141,6 @@ export function BudgetView({
   onUpdateTransaction,
   onDeleteTransaction
 }: BudgetViewProps) {
-  const { budgets } = useBudgetIndex()
-  const [showNewBudgetDialog, setShowNewBudgetDialog] = useState(false)
   const [showAddItemDialog, setShowAddItemDialog] = useState(false)
   const [showAddIncomeDialog, setShowAddIncomeDialog] = useState(false)
   const [showQuickAddDialog, setShowQuickAddDialog] = useState(false)
@@ -152,8 +154,6 @@ export function BudgetView({
   const [newItemGroup, setNewItemGroup] = useState<Group>('NEEDS')
   const [newIncome, setNewIncome] = useState('')
   const [newIncomeName, setNewIncomeName] = useState('')
-  const [copyFrom, setCopyFrom] = useState('')
-  const [creating, setCreating] = useState(false)
   const [showDeleteItemDialog, setShowDeleteItemDialog] = useState(false)
   const [itemToDelete, setItemToDelete] = useState<BudgetItem | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
@@ -163,19 +163,6 @@ export function BudgetView({
 
   // DnD Kit sensors for drag and drop
 
-  const sortedBudgets = useMemo(
-    () => [...budgets].sort((a, b) => b.month.localeCompare(a.month)),
-    [budgets]
-  )
-
-  useEffect(() => {
-    if (copyFrom && copyFrom !== 'scratch') {
-      const source = budgets.find((b) => b.month === copyFrom)
-      if (source) {
-        setNewIncome(source.incomeTotal.toString())
-      }
-    }
-  }, [copyFrom, budgets])
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -233,131 +220,27 @@ export function BudgetView({
     )
   }
 
-  // No budget for this month - show create options
   if (!budget) {
     return (
-      <>
-        <div className="max-w-lg mx-auto space-y-8 py-12">
-          <div className="text-center space-y-3">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 mb-4">
-              <Sparkles className="h-8 w-8 text-primary" />
-            </div>
-            <h1 className="text-[2rem] font-semibold tracking-[-0.025em]">
-              {formatMonth(parseMonthKey(currentMonth))}
-            </h1>
-            <p className="text-muted-foreground text-lg">
-              No budget set up for this month yet. Let&apos;s create one!
-            </p>
-          </div>
-
-          <Card className="border-2">
-            <CardContent className="p-6 space-y-6">
-              <div className="space-y-3">
-                <Label htmlFor="empty-copy-from" className="text-base">
-                  Copy from
-                </Label>
-                <Select
-                  value={copyFrom || 'scratch'}
-                  onValueChange={(val) => setCopyFrom(val === 'scratch' ? 'scratch' : val)}
-                >
-                  <SelectTrigger id="empty-copy-from" className="h-12">
-                    <SelectValue placeholder="Start from scratch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="scratch">Start from scratch</SelectItem>
-                    {sortedBudgets
-                      .filter((b) => b.month !== currentMonth)
-                      .map((b) => (
-                        <SelectItem key={b.id} value={b.month}>
-                          {formatMonth(parseMonthKey(b.month))}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <Button
-                className="w-full h-12 text-base"
-                size="lg"
-                onClick={() => setShowNewBudgetDialog(true)}
-              >
-                <Plus className="h-5 w-5 mr-2" />
-                {copyFrom && copyFrom !== 'scratch' ? 'Copy Budget' : 'Create Budget'}
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Dialog open={showNewBudgetDialog} onOpenChange={setShowNewBudgetDialog}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Set Your Monthly Income</DialogTitle>
-              <DialogDescription>
-                How much money do you expect to receive this month?
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="copy-from">Copy from</Label>
-                <Select value={copyFrom} onValueChange={setCopyFrom}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="Start from scratch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="scratch">Start from scratch</SelectItem>
-                    {sortedBudgets
-                      .filter((b) => b.month !== currentMonth)
-                      .map((b) => (
-                        <SelectItem key={b.id} value={b.month}>
-                          {formatMonth(parseMonthKey(b.month))}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="income">Total Income</Label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                    $
-                  </span>
-                  <Input
-                    id="income"
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    className="pl-7 h-12 text-lg"
-                    value={newIncome}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^0-9.]/g, '')
-                      setNewIncome(val)
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setShowNewBudgetDialog(false)}>
-                Cancel
-              </Button>
-              <Button
-                disabled={!newIncome || parseFloat(newIncome) <= 0 || creating}
-                onClick={async () => {
-                  setCreating(true)
-                  const copyFromMonth = copyFrom && copyFrom !== 'scratch' ? copyFrom : undefined
-                  await onCreateBudget(parseFloat(newIncome), copyFromMonth)
-                  setShowNewBudgetDialog(false)
-                  setNewIncome('')
-                  setCopyFrom('')
-                  setCreating(false)
-                }}
-              >
-                {creating ? 'Creating...' : 'Create Budget'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </>
+      <div className="h-full overflow-y-auto px-4 py-8 md:py-12">
+        <Card className="mx-auto max-w-lg">
+          <CardHeader>
+            <CardTitle className="text-2xl">
+              Create a budget for {formatMonth(parseMonthKey(currentMonth))}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <BudgetCreationForm
+              key={currentMonth}
+              initialMonth={currentMonth}
+              budgets={budgets}
+              items={items}
+              loading={creationLoading}
+              onCreate={onCreateBudget}
+            />
+          </CardContent>
+        </Card>
+      </div>
     )
   }
 

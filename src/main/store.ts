@@ -15,6 +15,7 @@ import {
   CsvImportProfile
 } from '../shared/types'
 import { learnItemMapping } from '../shared/categoryInference'
+import { getBudgetCopyItems } from '../shared/budgetCopy'
 
 // Migration: Convert old 'categories' key to 'items' and update allocations
 // This migration runs ONCE and stores a version flag to prevent re-running
@@ -407,8 +408,6 @@ export function getBudgetByMonth(month: string): Budget | null {
 
 export function createBudget(month: string, incomeTotal: number, copyFromMonth?: string): Budget {
   const budgets = store.get('budgets')
-  const items = store.get('items')
-  const transactions = store.get('transactions')
 
   // Check if budget already exists for this month
   const existing = budgets.find((b) => b.month === month)
@@ -416,73 +415,36 @@ export function createBudget(month: string, incomeTotal: number, copyFromMonth?:
     return existing
   }
 
-  let allocations: Allocation[]
-  let incomeSources: Budget['incomeSources']
+  let allocations: Allocation[] = []
+  const source = budgets.find((budget) => budget.month === copyFromMonth)
+  if (copyFromMonth && !source) {
+    throw new Error('The source budget is no longer available. Choose another month.')
+  }
 
-  if (copyFromMonth) {
-    // Copy allocations from previous month
-    const previousBudget = budgets.find((b) => b.month === copyFromMonth)
-    if (previousBudget) {
-      // Calculate spent amounts for previous month
-      const previousTransactions = transactions.filter((t) => t.budgetMonth === copyFromMonth)
-
-      // Copy income sources and reset received; keep structure familiar to the user
-      incomeSources = previousBudget.incomeSources.map((src) => ({
-        ...src,
-        received: 0
-      }))
-
-      // Keep incomeTotal in sync with sources while respecting user input
-      const sourcesPlannedTotal = incomeSources.reduce((sum, src) => sum + src.planned, 0)
-      if (incomeSources.length === 0) {
-        incomeSources = [
-          { id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 }
-        ]
-      } else {
-        const restPlanned = sourcesPlannedTotal - incomeSources[0].planned
-        const adjustedFirstPlanned = Math.max(0, incomeTotal - restPlanned)
-        incomeSources[0] = { ...incomeSources[0], planned: adjustedFirstPlanned }
-        incomeTotal = adjustedFirstPlanned + restPlanned
-      }
-
-      allocations = items.map((item) => {
-        const prevAllocation = previousBudget.allocations.find((a) => a.itemId === item.id)
-        const prevSpent = previousTransactions
-          .filter((t) => t.itemId === item.id)
-          .reduce((sum, t) => sum + t.amount, 0)
-
-        // Calculate carryover (only positive, only if rollover enabled)
-        let carryover = 0
-        if (item.rolloverEnabled && prevAllocation) {
-          const remaining = prevAllocation.planned - prevSpent
-          carryover = Math.max(0, remaining)
-        }
-
-        return {
-          itemId: item.id,
-          planned: prevAllocation?.planned || 0,
-          spent: 0,
-          carryover
-        }
-      })
-    } else {
-      // No previous budget found, start fresh
-      incomeSources = [{ id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 }]
-      allocations = items.map((item) => ({
-        itemId: item.id,
-        planned: 0,
-        spent: 0,
-        carryover: 0
-      }))
-    }
+  const incomeSources = (source?.incomeSources ?? []).map((income) => ({ ...income, received: 0 }))
+  const [firstIncome, ...otherIncome] = incomeSources
+  if (firstIncome) {
+    // Keep the other income sources as planned and apply edits to the first source.
+    const otherTotal = otherIncome.reduce((sum, income) => sum + income.planned, 0)
+    firstIncome.planned = Math.max(0, incomeTotal - otherTotal)
+    incomeTotal = Math.max(incomeTotal, otherTotal)
   } else {
-    // Start fresh
-    incomeSources = [{ id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 }]
-    allocations = items.map((item) => ({
+    incomeSources.push({ id: uuidv4(), name: 'Primary Income', planned: incomeTotal, received: 0 })
+  }
+
+  if (source) {
+    const spentByItem = new Map<string, number>()
+    for (const transaction of getTransactionsByMonth(source.month)) {
+      const spent = spentByItem.get(transaction.itemId) ?? 0
+      spentByItem.set(transaction.itemId, spent + transaction.amount)
+    }
+    allocations = getBudgetCopyItems(source, store.get('items')).map(({ item, allocation }) => ({
       itemId: item.id,
-      planned: 0,
+      planned: allocation.planned,
       spent: 0,
-      carryover: 0
+      carryover: item.rolloverEnabled
+        ? Math.max(0, allocation.planned - (spentByItem.get(item.id) ?? 0))
+        : 0
     }))
   }
 
