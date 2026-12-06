@@ -5,7 +5,8 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { formatCurrency } from '@/lib/utils'
-import { GROUP_COLORS, type Group, type BudgetItem, type Transaction } from '../../../shared/types'
+import type { BudgetCategory, BudgetItem, Transaction } from '../../../shared/types'
+import { getBudgetItemColor } from '../../../shared/budgetCategories'
 
 interface BudgetSummaryPanelProps {
   incomeTotal: number
@@ -13,7 +14,8 @@ interface BudgetSummaryPanelProps {
   totalSpent: number
   leftToBudget: number
   categoryBreakdown: {
-    group: Group
+    group: string
+    color: string
     label: string
     planned: number
     spent: number
@@ -21,6 +23,7 @@ interface BudgetSummaryPanelProps {
   }[]
   transactions: Transaction[]
   items: BudgetItem[]
+  categoriesByItem: Map<string, BudgetCategory>
   currentMonth: string
 }
 
@@ -29,7 +32,8 @@ export function BudgetSummaryPanel({
   leftToBudget,
   categoryBreakdown,
   transactions,
-  items
+  items,
+  categoriesByItem
 }: BudgetSummaryPanelProps): React.JSX.Element {
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
 
@@ -39,7 +43,7 @@ export function BudgetSummaryPanel({
     .map((c) => ({
       name: c.label,
       value: c.planned,
-      color: GROUP_COLORS[c.group]
+      color: c.color
     }))
 
   // Get hovered segment data for center display
@@ -144,7 +148,7 @@ export function BudgetSummaryPanel({
                 >
                   <span
                     className="font-medium truncate min-w-0"
-                    style={{ color: GROUP_COLORS[cat.group] }}
+                    style={{ color: cat.color }}
                     title={cat.label}
                   >
                     {cat.label}
@@ -191,7 +195,7 @@ export function BudgetSummaryPanel({
               <div className="space-y-1">
                 {recentTransactions.map((tx) => {
                   const item = items.find((c) => c.id === tx.itemId)
-                  const itemColor = item ? GROUP_COLORS[item.group] : '#888'
+                  const itemColor = getBudgetItemColor(item, categoriesByItem) ?? '#888'
                   return (
                     <div
                       key={tx.id}

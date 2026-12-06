@@ -1,5 +1,6 @@
 import {
   Budget,
+  BudgetCategory,
   Transaction,
   BudgetItem,
   Group,
@@ -27,7 +28,9 @@ export const BUDGET_CSV_HEADERS = [
   'itemName',
   'planned',
   'spent',
-  'carryover'
+  'carryover',
+  'categoryLayout',
+  'budgetItemName'
 ]
 
 export const TRANSACTION_CSV_HEADERS = ['Date', 'Amount', 'Card', 'Item', 'Description']
@@ -131,7 +134,13 @@ export function generateBudgetsCSV(budgets: Budget[], items: BudgetItem[]): stri
   const lines: string[] = [BUDGET_CSV_HEADERS.join(',')]
 
   for (const budget of budgets) {
-    for (const allocation of budget.allocations) {
+    const layout = budget.categories ? JSON.stringify(budget.categories) : ''
+    if (budget.allocations.length === 0 && layout) {
+      const row = [budget.month, budget.incomeTotal, '', '', '', '', '', layout, '']
+      lines.push(row.map(escapeCSVField).join(','))
+    }
+
+    for (const [index, allocation] of budget.allocations.entries()) {
       const row = [
         budget.month,
         budget.incomeTotal,
@@ -139,7 +148,9 @@ export function generateBudgetsCSV(budgets: Budget[], items: BudgetItem[]): stri
         itemMap.get(allocation.itemId) || '',
         allocation.planned,
         allocation.spent,
-        allocation.carryover
+        allocation.carryover,
+        index === 0 ? layout : '',
+        allocation.name ?? ''
       ]
       lines.push(row.map(escapeCSVField).join(','))
     }
@@ -199,6 +210,7 @@ export interface ParsedBudgetAllocation {
   month: string
   incomeTotal: number
   itemId: string
+  name?: string
   planned: number
   spent: number
   carryover: number
@@ -206,7 +218,49 @@ export interface ParsedBudgetAllocation {
 
 export interface ParseBudgetsResult {
   allocations: ParsedBudgetAllocation[]
+  layouts: ParsedBudgetLayout[]
   errors: ParseError[]
+}
+
+export interface ParsedBudgetLayout {
+  month: string
+  incomeTotal: number
+  categories: BudgetCategory[]
+}
+
+function parseCategoryLayout(value: string): BudgetCategory[] {
+  const entries: unknown = JSON.parse(value)
+  if (!Array.isArray(entries)) throw new Error('Invalid category layout.')
+
+  const ids = new Set<string>()
+  const itemIds = new Set<string>()
+  return entries.map((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) throw new Error('Invalid category layout.')
+    const { id, name, color, itemIds: items, archived } = entry as Record<string, unknown>
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      ids.has(id) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      /[\r\n]/.test(name) ||
+      typeof color !== 'string' ||
+      !/^#[\da-f]{6}$/i.test(color) ||
+      !Array.isArray(items) ||
+      (archived !== undefined && typeof archived !== 'boolean')
+    ) {
+      throw new Error('Invalid category layout.')
+    }
+    ids.add(id)
+    const members = items.map((item: unknown) => {
+      if (typeof item !== 'string' || !item || itemIds.has(item)) {
+        throw new Error('Invalid category items.')
+      }
+      itemIds.add(item)
+      return item
+    })
+    return { id, name, color, itemIds: members, ...(archived !== undefined && { archived }) }
+  })
 }
 
 // Parse CSV content for budgets
@@ -214,9 +268,14 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
   const lines = csvContent.split(/\r?\n/).filter((line) => line.trim())
   const errors: ParseError[] = []
   const allocations: ParsedBudgetAllocation[] = []
+  const layouts = new Map<string, ParsedBudgetLayout>()
 
   if (lines.length === 0) {
-    return { allocations: [], errors: [{ row: 0, field: '', message: 'Empty CSV file' }] }
+    return {
+      allocations: [],
+      layouts: [],
+      errors: [{ row: 0, field: '', message: 'Empty CSV file' }]
+    }
   }
 
   // Parse header
@@ -229,6 +288,8 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
   const plannedIdx = headers.findIndex((h) => h.toLowerCase() === 'planned')
   const spentIdx = headers.findIndex((h) => h.toLowerCase() === 'spent')
   const carryoverIdx = headers.findIndex((h) => h.toLowerCase() === 'carryover')
+  const layoutIdx = headers.findIndex((h) => h.toLowerCase() === 'categorylayout')
+  const budgetItemNameIdx = headers.findIndex((h) => h.toLowerCase() === 'budgetitemname')
 
   // Validate required headers
   if (monthIdx === -1) {
@@ -242,7 +303,7 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
   }
 
   if (errors.length > 0) {
-    return { allocations: [], errors }
+    return { allocations: [], layouts: [], errors }
   }
 
   // Parse data rows
@@ -262,7 +323,18 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
     }
 
     // Parse numeric values
-    const incomeTotal = incomeTotalIdx !== -1 ? parseFloat(values[incomeTotalIdx]) : 0
+    const incomeTotal = Number.parseFloat(values[incomeTotalIdx]) || 0
+    const itemId = values[itemIdIdx]
+    const layout = values[layoutIdx]
+    if (layout && !layouts.has(month)) {
+      try {
+        layouts.set(month, { month, incomeTotal, categories: parseCategoryLayout(layout) })
+      } catch {
+        errors.push({ row: rowNum, field: 'categoryLayout', message: 'Invalid category layout' })
+      }
+    }
+    if (!itemId && layout && !values[plannedIdx]) continue
+
     const planned = parseFloat(values[plannedIdx])
     const spent = spentIdx !== -1 ? parseFloat(values[spentIdx]) : 0
     const carryover = carryoverIdx !== -1 ? parseFloat(values[carryoverIdx]) : 0
@@ -272,7 +344,6 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
       continue
     }
 
-    const itemId = values[itemIdIdx]
     if (!itemId) {
       errors.push({ row: rowNum, field: 'itemId', message: 'Missing itemId' })
       continue
@@ -280,15 +351,16 @@ export function parseBudgetsCSV(csvContent: string): ParseBudgetsResult {
 
     allocations.push({
       month,
-      incomeTotal: isNaN(incomeTotal) ? 0 : incomeTotal,
+      incomeTotal,
       itemId,
+      ...(values[budgetItemNameIdx]?.trim() && { name: values[budgetItemNameIdx].trim() }),
       planned,
       spent: isNaN(spent) ? 0 : spent,
       carryover: isNaN(carryover) ? 0 : carryover
     })
   }
 
-  return { allocations, errors }
+  return { allocations, layouts: Array.from(layouts.values()), errors }
 }
 
 export interface ParsedTransaction {

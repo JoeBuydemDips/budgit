@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Copy, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarClock, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -8,23 +8,17 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { BudgetCreationForm } from '@/components/BudgetCreationForm'
 import { Separator } from '@/components/ui/separator'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { cn, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
-import type { Budget } from '../../../shared/types'
+import type { Budget, BudgetItem } from '../../../shared/types'
 
 interface BudgetManagerDialogProps {
   open: boolean
   budgets: Budget[]
+  items: BudgetItem[]
   loading: boolean
+  itemsLoading: boolean
   currentMonth: string
   onOpenChange: (open: boolean) => void
   onSelectMonth: (month: string) => void
@@ -35,50 +29,20 @@ interface BudgetManagerDialogProps {
 export function BudgetManagerDialog({
   open,
   budgets,
+  items,
   loading,
+  itemsLoading,
   currentMonth,
   onOpenChange,
   onSelectMonth,
   onCreate,
   onDelete
 }: BudgetManagerDialogProps) {
-  const [monthInput, setMonthInput] = useState(currentMonth)
-  const [incomeInput, setIncomeInput] = useState('')
-  const [copyFrom, setCopyFrom] = useState<string>('')
-  const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
-
-  const sortedBudgets = useMemo(
-    () => [...budgets].sort((a, b) => b.month.localeCompare(a.month)),
-    [budgets]
-  )
-
-  useEffect(() => {
-    if (open) {
-      setMonthInput(currentMonth)
-      const active = budgets.find((b) => b.month === currentMonth)
-      if (active) {
-        setIncomeInput(active.incomeTotal.toString())
-      } else {
-        setIncomeInput('')
-      }
-    }
-  }, [open, currentMonth, budgets])
-
-  const handleCreate = async () => {
-    if (!monthInput || !incomeInput) return
-    setCreating(true)
-    // "scratch" means no copy, empty string also means no copy
-    const copyFromMonth = copyFrom && copyFrom !== 'scratch' ? copyFrom : undefined
-    await onCreate(monthInput, parseFloat(incomeInput), copyFromMonth)
-    setCreating(false)
-    setCopyFrom('')
-    onOpenChange(false)
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarClock className="h-5 w-5 text-primary" />
@@ -109,62 +73,20 @@ export function BudgetManagerDialog({
             <Separator />
 
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold">Create or Copy Budget</h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="budget-month">Month</Label>
-                  <Input
-                    id="budget-month"
-                    type="month"
-                    value={monthInput}
-                    onChange={(e) => setMonthInput(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="income">Income</Label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                      $
-                    </span>
-                    <Input
-                      id="income"
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      className="pl-7"
-                      value={incomeInput}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/[^0-9.]/g, '')
-                        setIncomeInput(val)
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Copy from</Label>
-                <Select value={copyFrom} onValueChange={setCopyFrom}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Start from scratch" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="scratch">Start from scratch</SelectItem>
-                    {sortedBudgets.map((b) => (
-                      <SelectItem key={b.id} value={b.month}>
-                        {formatMonth(parseMonthKey(b.month))}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button
-                className="w-full"
-                onClick={handleCreate}
-                disabled={!monthInput || !incomeInput || creating}
-              >
-                {creating ? 'Creating…' : copyFrom ? 'Copy Budget' : 'Create Budget'}
-                {copyFrom ? <Copy className="ml-2 h-4 w-4" /> : <Plus className="ml-2 h-4 w-4" />}
-              </Button>
+              <h3 className="text-sm font-semibold">Create or copy a budget</h3>
+              {open && (
+                <BudgetCreationForm
+                  initialMonth={currentMonth}
+                  chooseMonth
+                  budgets={budgets}
+                  items={items}
+                  loading={loading || itemsLoading}
+                  onCreate={async (month, incomeTotal, copyFromMonth) => {
+                    await onCreate(month, incomeTotal, copyFromMonth)
+                    onOpenChange(false)
+                  }}
+                />
+              )}
             </div>
           </div>
 
@@ -172,17 +94,17 @@ export function BudgetManagerDialog({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">Your Budgets</h3>
               <span className="text-xs text-muted-foreground">
-                {loading ? 'Loading…' : `${sortedBudgets.length} saved`}
+                {loading ? 'Loading…' : `${budgets.length} saved`}
               </span>
             </div>
             <div className="max-h-[420px] overflow-y-auto rounded-lg border">
-              {sortedBudgets.length === 0 ? (
+              {budgets.length === 0 ? (
                 <div className="p-4 text-sm text-muted-foreground">
                   No budgets yet. Create your first one.
                 </div>
               ) : (
                 <div className="divide-y">
-                  {sortedBudgets.map((budget) => {
+                  {budgets.map((budget) => {
                     const isActive = budget.month === currentMonth
                     return (
                       <div
@@ -216,6 +138,7 @@ export function BudgetManagerDialog({
                             size="icon"
                             variant="ghost"
                             className="h-9 w-9 text-destructive"
+                            aria-label={`Delete ${formatMonth(parseMonthKey(budget.month))} budget`}
                             onClick={() => setDeleting(budget.month)}
                           >
                             <Trash2 className="h-4 w-4" />

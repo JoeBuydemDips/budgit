@@ -14,6 +14,10 @@ import {
   reorderItems,
   getBudgetByMonth,
   createBudget,
+  addItemToBudget,
+  changeBudgetCategory,
+  updateBudgetAllocation,
+  updateBudgetIncomeSource,
   updateBudget,
   deleteBudget,
   getBudgets,
@@ -75,7 +79,13 @@ import type {
   AmountSignMode,
   PaymentRowHandling
 } from '../shared/types'
-import type { ChatMessage, AiContextMonths } from '../shared/types'
+import type {
+  ChatMessage,
+  AiContextMonths,
+  BudgetAllocationUpdate,
+  BudgetCategoryChange,
+  IncomeSourceUpdate
+} from '../shared/types'
 
 export function registerIpcHandlers(): void {
   // ============== Settings ==============
@@ -142,6 +152,26 @@ export function registerIpcHandlers(): void {
     (_, month: string, incomeTotal: number, copyFromMonth?: string) => {
       return createBudget(month, incomeTotal, copyFromMonth)
     }
+  )
+
+  ipcMain.handle('budget:add-item', (_, month: string, categoryId: string, name: string) =>
+    addItemToBudget(month, categoryId, name)
+  )
+
+  ipcMain.handle('budget:change-category', (_, month: string, change: BudgetCategoryChange) =>
+    changeBudgetCategory(month, change)
+  )
+
+  ipcMain.handle(
+    'budget:update-allocation',
+    (_, month: string, itemId: string, changes: BudgetAllocationUpdate) =>
+      updateBudgetAllocation(month, itemId, changes)
+  )
+
+  ipcMain.handle(
+    'budget:update-income-source',
+    (_, month: string, sourceId: string, changes: IncomeSourceUpdate) =>
+      updateBudgetIncomeSource(month, sourceId, changes)
   )
 
   ipcMain.handle(
@@ -288,7 +318,7 @@ export function registerIpcHandlers(): void {
           }
         }
 
-        return importBudgets(parsed.allocations, options?.targetMonth)
+        return importBudgets(parsed.allocations, options?.targetMonth, parsed.layouts)
       } catch (error) {
         return { success: false, imported: 0, skipped: 0, errors: [String(error)] }
       }
@@ -725,7 +755,7 @@ function buildSystemPrompt(
       .filter((a) => a.planned > 0 || a.spent > 0)
       .map((a) => {
         const item = items.find((i) => i.id === a.itemId)
-        return `- ${item?.name || 'Unknown'}: Planned ${currencySymbol}${a.planned.toFixed(2)}, Spent ${currencySymbol}${a.spent.toFixed(2)}`
+        return `- ${a.name || item?.name || 'Unknown'}: Planned ${currencySymbol}${a.planned.toFixed(2)}, Spent ${currencySymbol}${a.spent.toFixed(2)}`
       })
       .join('\n')
   }

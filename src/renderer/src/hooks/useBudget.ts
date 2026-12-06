@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react'
 import type {
   Budget,
+  BudgetAllocationUpdate,
   BudgetWithComputed,
   BudgetItem,
   Transaction,
@@ -118,22 +119,26 @@ export function useItems() {
 
 // Hook to manage budget for a specific month
 export function useBudget(month: string) {
-  const [budget, setBudget] = useState<BudgetWithComputed | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  const refresh = useCallback(async () => {
-    // Only show loading spinner on initial load, not during refreshes
-    // This prevents scroll position reset when updating allocations
-    const b = await window.api.getBudgetWithSpent(month)
-    setBudget(b)
-    setLoading(false)
+  const [result, setResult] = useState<{ month: string; budget: BudgetWithComputed | null }>()
+  const activeMonth = useRef(month)
+  const latestRequest = useRef(0)
+  useLayoutEffect(() => {
+    activeMonth.current = month
+    latestRequest.current++
   }, [month])
 
-  // Reset loading when month changes
+  const refresh = useCallback(async () => {
+    if (activeMonth.current !== month) return
+    const request = ++latestRequest.current
+    const budget = await window.api.getBudgetWithSpent(month)
+    if (request === latestRequest.current) setResult({ month, budget })
+  }, [month])
+
   useEffect(() => {
-    setLoading(true)
     refresh()
-  }, [month]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [refresh])
+  const loading = result?.month !== month
+  const budget = loading ? null : result.budget
 
   const createBudget = useCallback(
     async (incomeTotal: number, copyFromMonth?: string) => {
@@ -152,23 +157,11 @@ export function useBudget(month: string) {
   )
 
   const updateAllocation = useCallback(
-    async (itemId: string, planned: number) => {
-      if (!budget) return
-      const existingAllocation = budget.allocations.find((a) => a.itemId === itemId)
-      let newAllocations
-      if (existingAllocation) {
-        // Update existing allocation
-        newAllocations = budget.allocations.map((a) =>
-          a.itemId === itemId ? { ...a, planned } : a
-        )
-      } else {
-        // Create new allocation for this item
-        newAllocations = [...budget.allocations, { itemId, planned, spent: 0, carryover: 0 }]
-      }
-      await window.api.updateBudget(month, { allocations: newAllocations })
+    async (itemId: string, changes: BudgetAllocationUpdate) => {
+      await window.api.updateBudgetAllocation(month, itemId, changes)
       await refresh()
     },
-    [month, budget, refresh]
+    [month, refresh]
   )
 
   const removeItemFromBudget = useCallback(
@@ -211,27 +204,36 @@ export function useBudget(month: string) {
 
 // Hook to manage transactions for a specific month
 export function useTransactions(month: string) {
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [loading, setLoading] = useState(true)
+  const [result, setResult] = useState<{ month: string; transactions: Transaction[] }>()
+  const activeMonth = useRef(month)
+  const latestRequest = useRef(0)
+  useLayoutEffect(() => {
+    activeMonth.current = month
+    latestRequest.current++
+  }, [month])
 
   const refresh = useCallback(async () => {
-    // Don't set loading=true during refresh to prevent scroll reset
+    if (activeMonth.current !== month) return
+    const request = ++latestRequest.current
     try {
       const txns = await window.api.getTransactions(month)
-      setTransactions(txns.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()))
+      if (request === latestRequest.current) {
+        const transactions = txns.sort(
+          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+        )
+        setResult({ month, transactions })
+      }
     } catch (err) {
       console.error('Failed to fetch transactions for month', month, err)
-      setTransactions([])
-    } finally {
-      setLoading(false)
+      if (request === latestRequest.current) setResult({ month, transactions: [] })
     }
   }, [month])
 
-  // Reset loading when month changes
   useEffect(() => {
-    setLoading(true)
     refresh()
-  }, [month]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [refresh])
+  const loading = result?.month !== month
+  const transactions = loading ? [] : result.transactions
 
   const addTransaction = useCallback(
     async (transaction: Omit<Transaction, 'id' | 'createdAt'>) => {

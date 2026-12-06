@@ -1,11 +1,22 @@
-import { ChevronLeft, ChevronRight, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, CalendarRange } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '@/components/theme-toggle'
-import { parseMonthKey, formatMonth } from '@/lib/utils'
+import { cn, formatMonth, parseMonthKey } from '@/lib/utils'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 
 interface HeaderProps {
   title: string
   currentMonth: string
+  savedMonths: string[]
+  onSelectMonth: (month: string) => void
   onPreviousMonth: () => void
   onNextMonth: () => void
   onOpenBudgets: () => void
@@ -15,90 +26,90 @@ interface HeaderProps {
 export function Header({
   title,
   currentMonth,
+  savedMonths,
+  onSelectMonth,
   onPreviousMonth,
   onNextMonth,
   onOpenBudgets,
   showMonthNav = true
 }: HeaderProps) {
-  const monthDate = parseMonthKey(currentMonth)
+  const months = [...new Set([currentMonth, ...savedMonths])].sort((a, b) => b.localeCompare(a))
 
   return (
-    <header className="app-region-drag sticky top-0 z-30 border-b bg-background/75 backdrop-blur-xl supports-[backdrop-filter]:bg-background/65">
+    <header className="app-region-drag sticky top-0 z-30 shrink-0 border-b bg-background/90 backdrop-blur-xl">
       <div
-        className={
-          showMonthNav
-            ? 'mx-auto grid h-16 max-w-6xl grid-cols-[auto_1fr_auto] items-center gap-3 px-4 md:px-6'
-            : 'mx-auto flex h-16 max-w-6xl items-center justify-between px-4 md:px-6'
-        }
+        className={cn(
+          'mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 px-4 md:px-6',
+          showMonthNav ? 'gap-y-2 pb-3 pt-2 md:h-16 md:py-0' : 'h-14 md:h-16'
+        )}
       >
-        <div className="app-region-no-drag flex min-w-0 items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary md:hidden">
-            <Wallet className="h-4 w-4" />
-          </div>
-          <div className="hidden min-w-0 items-center gap-2 text-sm md:flex">
-            <span className="text-muted-foreground">Budgit</span>
-            <span className="text-border">/</span>
-            <span className="truncate font-semibold text-foreground">{title}</span>
-          </div>
-          <span className="truncate text-sm font-semibold md:hidden">{title}</span>
+        <div className="col-start-1 col-span-2 row-start-1 min-w-0 md:col-span-1">
+          <span className="block truncate text-sm font-semibold">{title}</span>
         </div>
 
-        {/* Center - Month navigation */}
         {showMonthNav && (
-          <div className="hidden md:flex items-center justify-center">
-            <div className="app-region-no-drag flex items-center gap-1 rounded-full border bg-card/80 p-1 shadow-sm">
+          <div className="app-region-no-drag col-span-3 row-start-2 flex min-w-0 items-center justify-center gap-2 md:col-start-2 md:col-span-1 md:row-start-1">
+            <Select value={currentMonth} onValueChange={onSelectMonth}>
+              <SelectTrigger
+                aria-label="Choose budget month"
+                showIndicator={false}
+                className="h-9 w-48 max-w-full min-w-0 justify-start gap-2.5 rounded-lg bg-card px-3 font-semibold hover:bg-muted data-[state=open]:bg-muted"
+              >
+                <CalendarDays
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="max-h-[min(22rem,var(--radix-select-content-available-height))] rounded-lg">
+                <SelectGroup>
+                  <SelectLabel className="pl-3 text-xs text-muted-foreground">
+                    Budget months
+                  </SelectLabel>
+                  {months.map((month) => (
+                    <SelectItem key={month} value={month}>
+                      {formatMonth(parseMonthKey(month))}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <div className="flex shrink-0 rounded-lg border bg-card">
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-full"
+                className="h-[34px] w-9 rounded-r-none"
                 onClick={onPreviousMonth}
                 aria-label="Previous month"
               >
-                <ChevronLeft className="h-5 w-5" />
+                <ArrowLeft aria-hidden="true" className="size-4" />
               </Button>
-              <span className="min-w-[156px] text-center text-sm font-semibold">
-                {formatMonth(monthDate)}
-              </span>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-full"
+                className="h-[34px] w-9 rounded-l-none border-l"
                 onClick={onNextMonth}
                 aria-label="Next month"
               >
-                <ChevronRight className="h-5 w-5" />
+                <ArrowRight aria-hidden="true" className="size-4" />
               </Button>
             </div>
           </div>
         )}
 
-        {/* Right side actions */}
-        <div className="app-region-no-drag flex items-center gap-2">
-          <div className="rounded-xl border bg-card/70">
-            <ThemeToggle />
-          </div>
+        <div className="app-region-no-drag col-start-3 row-start-1 flex items-center justify-self-end gap-1.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9 md:hidden"
+            onClick={onOpenBudgets}
+            aria-label="Manage budgets"
+          >
+            <CalendarRange aria-hidden="true" />
+          </Button>
+          <ThemeToggle />
         </div>
       </div>
-
-      {/* Mobile month controls */}
-      {showMonthNav && (
-        <>
-          <div className="flex items-center justify-between px-4 pb-3 md:hidden app-region-no-drag">
-            <Button variant="ghost" size="icon" onClick={onPreviousMonth}>
-              <ChevronLeft className="h-5 w-5" />
-            </Button>
-            <span className="text-base font-medium">{formatMonth(monthDate)}</span>
-            <Button variant="ghost" size="icon" onClick={onNextMonth}>
-              <ChevronRight className="h-5 w-5" />
-            </Button>
-          </div>
-          <div className="flex justify-center px-4 pb-4 md:hidden app-region-no-drag">
-            <Button variant="outline" size="sm" className="w-full" onClick={onOpenBudgets}>
-              Manage budgets
-            </Button>
-          </div>
-        </>
-      )}
     </header>
   )
 }

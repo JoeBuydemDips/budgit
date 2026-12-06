@@ -7,6 +7,9 @@ import type {
   AppSettings,
   Transaction,
   Budget,
+  BudgetAllocationUpdate,
+  IncomeSourceUpdate,
+  BudgetCategoryChange,
   Allocation,
   ChatMessage,
   ChatSession,
@@ -48,6 +51,20 @@ const budgetApi = {
     ipcRenderer.invoke('budget:getWithSpent', month),
   createBudget: (month: string, incomeTotal: number, copyFromMonth?: string): Promise<Budget> =>
     ipcRenderer.invoke('budget:create', month, incomeTotal, copyFromMonth),
+  addItemToBudget: (month: string, categoryId: string, name: string): Promise<BudgetItem> =>
+    ipcRenderer.invoke('budget:add-item', month, categoryId, name),
+  changeBudgetCategory: (month: string, change: BudgetCategoryChange): Promise<void> =>
+    ipcRenderer.invoke('budget:change-category', month, change),
+  updateBudgetAllocation: (
+    month: string,
+    itemId: string,
+    changes: BudgetAllocationUpdate
+  ): Promise<void> => ipcRenderer.invoke('budget:update-allocation', month, itemId, changes),
+  updateBudgetIncomeSource: (
+    month: string,
+    sourceId: string,
+    changes: IncomeSourceUpdate
+  ): Promise<void> => ipcRenderer.invoke('budget:update-income-source', month, sourceId, changes),
   updateBudget: (
     month: string,
     updates: { incomeTotal?: number; allocations?: Allocation[] }
