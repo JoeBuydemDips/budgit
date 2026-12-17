@@ -1,6 +1,31 @@
 import type { AccountId } from './types'
 
+export type BankDecision = {
+  kind: 'ignored' | 'resolved'
+  date: string
+  amount: number
+  status: 'posted' | 'removed' | 'pending'
+}
+export type BankDecisions = Record<string, BankDecision>
+export type BankChange = {
+  lastReviewed?: Pick<BankDecision, 'date' | 'amount' | 'status'>
+  description: string
+  date: string
+  amount: number
+  status: BankDecision['status']
+  previousDate: string
+  previousAmount: number
+  resolved: boolean
+  archived: boolean
+}
+
 export type BankRequest =
+  | {
+      action: 'decide'
+      batch: string
+      index: number
+      decision: 'ignore' | 'restore' | 'resolve' | 'reopen'
+    }
   | { action: 'status' | 'renew' | 'connect' | 'finish' | 'cancel' | 'disconnect' }
   | { action: 'configure'; mode: BankState['mode']; clientId: string; secret: string }
   | { action: 'forget' }
@@ -22,6 +47,8 @@ export type BankRequest =
 
 export type BankKind = 'expense' | 'credit' | 'income' | 'refund' | 'payment' | 'transfer'
 export interface BankRow {
+  ignored?: boolean
+  previous?: Pick<BankDecision, 'date' | 'amount' | 'status'>
   merchant?: string
   category?: string
   paymentHint?: boolean
@@ -57,6 +84,7 @@ export interface BankState {
     items: { id: string; name: string }[]
     rows: (BankRow & { suggestion: string; candidates?: { id: string; description: string }[] })[]
     pending: number
+    changes?: BankChange[]
     changed: number
     accounts: AccountId[]
   }

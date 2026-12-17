@@ -810,7 +810,21 @@ export function updateTransaction(
     delete updated.paymentHint
   }
   transactions[index] = updated
-  store.set('transactions', transactions)
+  if (
+    oldTransaction.bankRef &&
+    (updated.amount !== oldTransaction.amount ||
+      updated.date.slice(0, 10) !== oldTransaction.date.slice(0, 10))
+  ) {
+    // Remember the original bank values so the user's own edit isn't reported as a new correction.
+    const bankDecisions = getBankDecisions()
+    bankDecisions[oldTransaction.bankRef] ??= {
+      kind: 'resolved',
+      status: 'posted',
+      date: oldTransaction.date.slice(0, 10),
+      amount: oldTransaction.amount
+    }
+    store.set({ transactions, bankDecisions })
+  } else store.set('transactions', transactions)
 
   // Update spent amounts in affected budgets
   updateBudgetSpent(oldTransaction.budgetMonth)
@@ -821,6 +835,13 @@ export function updateTransaction(
   return updated
 }
 
+export function getBankDecisions(): import('../shared/bank').BankDecisions {
+  return store.get('bankDecisions') ?? {}
+}
+export function saveBankDecisions(decisions: import('../shared/bank').BankDecisions): void {
+  store.set('bankDecisions', decisions)
+}
+
 export function deleteTransaction(id: string): boolean {
   const transactions = store.get('transactions')
   const transaction = transactions.find((t) => t.id === id)
@@ -828,7 +849,17 @@ export function deleteTransaction(id: string): boolean {
 
   if (transaction.transfer) throw new Error('Undo the transfer before deleting.')
   const filtered = transactions.filter((t) => t.id !== id)
-  store.set('transactions', filtered)
+  if (transaction.bankRef) {
+    const decisions = getBankDecisions()
+    const prior = decisions[transaction.bankRef]
+    decisions[transaction.bankRef] = {
+      kind: 'ignored',
+      status: prior?.status ?? 'posted',
+      date: prior?.date ?? transaction.date.slice(0, 10),
+      amount: prior?.amount ?? transaction.amount
+    }
+    store.set({ transactions: filtered, bankDecisions: decisions })
+  } else store.set('transactions', filtered)
 
   // Update spent amount in budget
   updateBudgetSpent(transaction.budgetMonth)
@@ -1326,7 +1357,16 @@ export function importTransactions(
     incoming.transfer = { peerId: out.id }
   }
   if (matched || newTransactions.length > 0) {
-    store.set({ transactions: [...existingTransactions, ...newTransactions], learnedMappings })
+    const bankDecisions = getBankDecisions()
+    for (const tx of [...existingTransactions, ...newTransactions]) {
+      if (tx.bankRef && bankDecisions[tx.bankRef]?.kind === 'ignored')
+        delete bankDecisions[tx.bankRef]
+    }
+    store.set({
+      transactions: [...existingTransactions, ...newTransactions],
+      learnedMappings,
+      bankDecisions
+    })
 
     // Update budget spent amounts for affected months
     const affectedMonths = new Set(newTransactions.map((tx) => tx.budgetMonth))

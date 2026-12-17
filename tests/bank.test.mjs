@@ -330,3 +330,61 @@ test('one bulk checking payment pairs with its card credit, leaving purchases se
   assert.deepEqual(bankPaymentPairs([out, incoming, out]), [])
   assert.deepEqual(bankPaymentPairs([out]), [])
 })
+
+test('ignored and deleted rows stay hidden across checks until restored or changed', async () => {
+  const cache = await syncActivity(fixture(), '', true)
+  const [entry] = reviewMonth(cache, '2026-01', []).rows
+  const decision = { kind: 'ignored', status: 'posted', date: entry.date, amount: entry.amount }
+  const decisions = { [entry.bankRef]: decision }
+  const again = await syncActivity(fixture(), '', true, cache)
+  assert.equal(reviewMonth(again, '2026-01', [], decisions).rows[0].ignored, true)
+  assert.equal(reviewMonth(again, '2026-01', []).rows[0].ignored, false)
+  for (const patch of [{ date: '2026-01-31' }, { amount: 349.99 }]) {
+    const [newRow] = reviewMonth(
+      { ...cache, activity: [{ ...row, ...patch }] },
+      '2026-01',
+      [],
+      decisions
+    ).rows
+    assert.equal(newRow.ignored, false)
+    assert.equal(newRow.previous.amount, entry.amount)
+  }
+  const removed = reviewMonth(
+    { ...cache, activity: [], removed: ['one'] },
+    '2026-01',
+    [],
+    decisions
+  )
+  assert.equal(removed.changed, 1)
+  assert.equal(removed.changes[0].status, 'removed')
+})
+test('keep my entry resolves only the reviewed bank version and preserves category edits', async () => {
+  const cache = await syncActivity(fixture(), '', true)
+  const [entry] = reviewMonth(cache, '2026-01', []).rows
+  const saved = { ...entry, amount: 310, itemId: 'groceries' }
+  const decisions = {
+    [entry.bankRef]: { kind: 'resolved', status: 'posted', date: entry.date, amount: entry.amount }
+  }
+  assert.equal(reviewMonth(cache, '2026-01', [saved]).changed, 1)
+  const kept = reviewMonth(cache, '2026-01', [saved], decisions)
+  assert.equal(kept.changed, 0)
+  assert.equal(kept.changes[0].resolved, true)
+  for (const patch of [{ amount: 351 }, { date: '2026-01-29' }, { pending: true }]) {
+    const reopened = reviewMonth(
+      { ...cache, activity: [{ ...row, ...patch }] },
+      '2026-01',
+      [saved],
+      decisions
+    )
+    assert.equal(reopened.changed, 1)
+    assert.equal(reopened.changes[0].lastReviewed.amount, 350)
+    assert.equal(reopened.rows.length, 0)
+  }
+  const removed = { ...cache, activity: [], removed: ['one'] }
+  assert.equal(reviewMonth(removed, '2026-01', [saved], decisions).changed, 1)
+  decisions[entry.bankRef].status = 'removed'
+  assert.equal(reviewMonth(removed, '2026-01', [saved], decisions).changed, 0)
+  assert.equal(reviewMonth(cache, '2026-01', [saved], decisions).changed, 1)
+  assert.equal(saved.itemId, 'groceries')
+  assert.equal(saved.amount, 310)
+})

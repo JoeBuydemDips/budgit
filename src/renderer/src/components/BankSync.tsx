@@ -53,6 +53,10 @@ export function BankSync({
     setConfirm(false)
     try {
       const next = await window.api.bank(req)
+      if (req.action === 'decide' && next.error) {
+        setError(next.error)
+        return
+      }
       setState(next)
       setAccounts(next.options?.filter((o) => o.selected).map((o) => o.key) ?? [])
       if (next.imported !== undefined) await onRefresh()
@@ -439,7 +443,7 @@ export function BankSync({
               )}
             </>
           )}
-          {busy && <p role="status">Checking connection…</p>}
+          {busy && <p role="status">Updating…</p>}
           {(error || state?.error) && (
             <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
               {error || state?.error}

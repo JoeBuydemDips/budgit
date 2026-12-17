@@ -21,6 +21,13 @@ Budgit encrypts credentials, connection tokens, and cached activity using Electr
 - For an additional request to the bank, open Bank sync or Capital One → Manage connection → Request bank refresh after a successful check. Check plan pricing first. Budgit skips direct refresh for card-only selections and falls back to available activity when unsupported. After a successful request and sync, Budgit suppresses repeat requests for five minutes. Check again with Sync now for delayed updates.
 - In Live review, expand a possible duplicate and select the matching manual or CSV entry. Check its description carefully. Matching requires the same budget month, date, signed cents and compatible account. It attaches the bank reference while keeping the entry and totals intact. A payment transfer still needs separate review. To reuse an expense category, expand the selected expense and tick Remember before importing.
 
+## Review decisions
+
+- Uncheck an entry to leave it for later. Expand its description and choose **Ignore** to exclude it from the monthly queue and future checks. Expand **Ignored** and select **Restore** to return it to review. Restore never imports automatically. Sandbox stores its own decisions separately.
+- Deleting a linked transaction also ignores its bank entry. Restoring a posted entry returns the bank data to review. It cannot recover local edits or links. This applies to deletions made after the update.
+- When a saved transaction differs, compare the date, amount and status in **Bank changes**. Choose **Keep my entry** to acknowledge the bank version without changing your budget. Use **Resolved → Reopen** to revisit a saved entry. Edit the transaction in Transactions to change your records.
+- Decisions follow the bank transaction ID. Later differences in posted date, amount or status can reopen review. Entries with a new ID may need duplicate matching. Removed entries cannot be imported while absent from the feed.
+
 ## Card payments
 
 In Sandbox, open Transactions → Bank sync → Try a sample card payment. The local example starts with $700 of outflows. Confirm the $350 payment to see $350 of purchases remain. This example makes no bank request and saves nothing.

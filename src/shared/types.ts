@@ -134,6 +134,7 @@ export interface LearnedItemMapping {
 }
 
 export interface StoreSchema {
+  bankDecisions?: import('./bank').BankDecisions
   items: BudgetItem[]
   budgets: Budget[]
   transactions: Transaction[]

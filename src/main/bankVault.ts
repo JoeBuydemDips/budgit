@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { BankError, type BankCache } from './plaid'
 
 export interface BankSettings {
+  sandboxDecisions?: import('../shared/bank').BankDecisions
   user: string
   credentials?: { client_id: string; secret: string }
   link?: { token: string; renew: boolean }

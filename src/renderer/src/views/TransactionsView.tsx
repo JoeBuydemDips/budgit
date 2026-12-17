@@ -691,6 +691,8 @@ export function TransactionsView({
               Are you sure you want to permanently delete {selectedTransactions.length} selected
               transaction{selectedTransactions.length !== 1 ? 's' : ''}? This action cannot be
               undone.
+              {transactions.some((t) => t.bankRef && selectedTransactions.includes(t.id)) &&
+                ' Linked bank entries will move to Ignored in Bank sync.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -727,6 +729,8 @@ export function TransactionsView({
             <DialogTitle>Delete Transaction</DialogTitle>
             <DialogDescription>
               Are you sure you want to delete this transaction? This action cannot be undone.
+              {transactions.find((t) => t.id === deleteConfirm)?.bankRef &&
+                ' The bank entry will move to Ignored in Bank sync. Restoring it returns it to review without your local edits.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

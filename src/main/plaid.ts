@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { BankRow, BankOption } from '../shared/bank'
+import type { BankChange, BankDecisions, BankRow, BankOption } from '../shared/bank'
 import type { AccountId, Transaction } from '../shared/types'
 import { duplicateIndex } from '../shared/transactionEntry'
 
@@ -210,16 +210,52 @@ export function canMatch(row: BankRow & { budgetMonth: string }, tx: Transaction
   )
 }
 
-export function reviewMonth(cache: BankCache, month: string, existing: Transaction[]) {
+export function reviewMonth(
+  cache: BankCache,
+  month: string,
+  existing: Transaction[],
+  decisions: BankDecisions = {}
+) {
   if (!/^\d{4}-(0[1-9]|1[012])$/.test(month)) throw new BankError('Choose a valid budget month.')
   const sources = new Map(cache.sources)
   const removed = cache.removed
   const hash = (id: string) => createHash('sha256').update(id).digest('hex')
   const saved = new Map(existing.filter((t) => t.bankRef).map((t) => [t.bankRef, t]))
   const seen = duplicateIndex(existing)
-  let pending = 0,
-    changed = 0
-  for (const id of removed) if (saved.get(hash(id))?.budgetMonth === month) changed++
+  let pending = 0
+  const changes: (BankChange & { bankRef: string })[] = []
+  function compare(bankRef: string, status: BankChange['status'], tx?: Activity) {
+    const prior = saved.get(bankRef)
+    const decision = decisions[bankRef]
+    if (!prior && !decision) return
+    const previousDate = prior?.date.slice(0, 10) ?? decision.date
+    const previousAmount = prior?.amount ?? decision.amount
+    const date = tx?.date ?? previousDate
+    const amount = tx?.amount ?? previousAmount
+    if ((prior?.budgetMonth ?? previousDate.slice(0, 7)) !== month && date.slice(0, 7) !== month)
+      return
+    if (status === 'posted' && previousDate === date && previousAmount === amount && !decision)
+      return
+    const resolved =
+      decision?.status === status &&
+      (status === 'removed' || (decision.date === date && decision.amount === amount))
+    changes.push({
+      bankRef,
+      description: prior?.description || tx?.name || 'Ignored transaction',
+      previousDate,
+      previousAmount,
+      date,
+      amount,
+      status,
+      resolved,
+      lastReviewed:
+        !resolved && decision
+          ? { status: decision.status, date: decision.date, amount: decision.amount }
+          : undefined,
+      archived: !prior
+    })
+  }
+  for (const id of removed) compare(hash(id), 'removed')
   const rows: Array<BankRow & { bankRef: string; budgetMonth: string; itemName: string }> = []
   // Merchant labels often differ between manual, CSV and bank records.
   const possible = new Set(
@@ -235,12 +271,9 @@ export function reviewMonth(cache: BankCache, month: string, existing: Transacti
     if (!accountId) continue
     const bankRef = hash(id)
     const prior = saved.get(bankRef)
-    if (prior) {
-      if (
-        (prior.budgetMonth === month || tx.date.startsWith(month + '-')) &&
-        (prior.amount !== tx.amount || prior.date.slice(0, 10) !== tx.date)
-      )
-        changed++
+    const decision = decisions[bankRef]
+    if (prior || (tx.pending && decision)) {
+      compare(bankRef, tx.pending ? 'pending' : 'posted', tx)
       continue
     }
     if (!tx.date.startsWith(month + '-')) continue
@@ -259,6 +292,14 @@ export function reviewMonth(cache: BankCache, month: string, existing: Transacti
     const row = {
       accountId,
       bankRef,
+      ignored:
+        decision?.kind === 'ignored' &&
+        decision.date === tx.date &&
+        decision.amount === tx.amount &&
+        decision.status === 'posted',
+      previous: decision
+        ? { date: decision.date, amount: decision.amount, status: decision.status }
+        : undefined,
       amount: tx.amount,
       date: tx.date,
       description: tx.name,
@@ -278,5 +319,11 @@ export function reviewMonth(cache: BankCache, month: string, existing: Transacti
     })
     seen.add(row)
   }
-  return { rows, accounts: [...sources.values()], pending, changed }
+  return {
+    rows,
+    accounts: [...sources.values()],
+    pending,
+    changes,
+    changed: changes.filter((c) => !c.resolved).length
+  }
 }

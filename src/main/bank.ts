@@ -17,6 +17,8 @@ import {
 import { bankPaymentPairs, bankKind, suggestItem, displayMerchant } from '../shared/bankReview'
 import { getBudgetCategories, getBudgetDisplayItems } from '../shared/budgetCategories'
 import {
+  getBankDecisions,
+  saveBankDecisions,
   getBudgetByMonth,
   getItems,
   getLearnedMappings,
@@ -83,7 +85,8 @@ export function registerBank() {
     settings.write(next)
     config = next
   }
-  let review: (ReturnType<typeof reviewMonth> & { batch: string }) | undefined
+  const decisions = () => (live ? getBankDecisions() : (config.sandboxDecisions ?? {}))
+  let review: (ReturnType<typeof reviewMonth> & { batch: string; month: string }) | undefined
   let reviewStarted = 0
   let busy = false
   let checking = false
@@ -169,8 +172,12 @@ export function registerBank() {
     }
     if (req.action === 'summary') {
       if (!cache || !credentials || !existsSync(file)) return state()
-      const data = reviewMonth(cache, req.month, getTransactions())
-      return { ...state(), waiting: data.rows.length, changed: data.changed }
+      const data = reviewMonth(cache, req.month, getTransactions(), decisions())
+      return {
+        ...state(),
+        waiting: data.rows.filter((r) => !r.ignored).length,
+        changed: data.changed
+      }
     }
     if (req.action === 'cancel') {
       update({ link: undefined })
@@ -317,29 +324,105 @@ export function registerBank() {
     } else if (req.action === 'accounts' && existsSync(file)) {
       review = undefined
       await sync('choose')
-    } else if (req.action === 'preview' && existsSync(file)) {
-      review = undefined
-      const manual = req.refresh ? ({} as { result?: BankState['refresh'] }) : undefined
-      if (!req.cached || req.accounts || manual || !cache || config.health !== 'ready')
-        await sync(req.accounts, manual)
+    } else if ((req.action === 'preview' || req.action === 'decide') && existsSync(file)) {
+      const manual =
+        req.action === 'preview' && req.refresh
+          ? ({} as { result?: BankState['refresh'] })
+          : undefined
+      let month: string
+      let batch: string
+      if (req.action === 'preview') {
+        review = undefined
+        month = req.month
+        batch = randomUUID()
+        if (!req.cached || req.accounts || manual || !cache || config.health !== 'ready')
+          await sync(req.accounts, manual)
+      } else {
+        if (!review || !cache || req.batch !== review.batch || !Number.isInteger(req.index))
+          throw new BankError('Reopen the review to see the latest activity.')
+        month = review.month
+        batch = review.batch
+        const next = { ...decisions() }
+        const current = reviewMonth(cache, month, getTransactions(), next)
+        if (
+          JSON.stringify(current.rows) !== JSON.stringify(review.rows) ||
+          JSON.stringify(current.changes) !== JSON.stringify(review.changes)
+        )
+          throw new BankError('Activity changed. Reopen the review.')
+        if (req.decision === 'ignore' || req.decision === 'restore') {
+          const row = review.rows[req.index]
+          if (!row || row.ignored !== (req.decision === 'restore'))
+            throw new BankError('Review the selection again.')
+          if (req.decision === 'restore') delete next[row.bankRef]
+          else
+            next[row.bankRef] = {
+              kind: 'ignored',
+              date: row.date,
+              amount: row.amount,
+              status: 'posted'
+            }
+        } else if (req.decision === 'resolve' || req.decision === 'reopen') {
+          const change = review.changes[req.index]
+          if (!change || change.resolved !== (req.decision === 'reopen'))
+            throw new BankError('Review the change again.')
+          if (req.decision === 'reopen') {
+            if (change.archived) throw new BankError('This entry is no longer posted.')
+            delete next[change.bankRef]
+          } else
+            next[change.bankRef] = {
+              kind: change.archived ? 'ignored' : 'resolved',
+              date: change.date,
+              amount: change.amount,
+              status: change.status
+            }
+        } else throw new BankError('Invalid decision.')
+        if (live) saveBankDecisions(next)
+        else update({ sandboxDecisions: next })
+      }
       if (!cache) throw new BankError('No activity available.')
       const existing = getTransactions()
-      const data = reviewMonth(cache, req.month, existing)
-      const items = reviewItems(req.month, live)
+      const data = reviewMonth(cache, month, existing, decisions())
+      const items = reviewItems(month, live)
       const learned = getLearnedMappings()
-      const batch = randomUUID()
-      review = { ...data, batch }
+      review = { ...data, batch, month }
       reviewStarted = Date.now()
       return {
         ...state(),
         refresh: manual?.result,
         preview: {
-          ...data,
+          pending: data.pending,
+          accounts: data.accounts,
+          changed: data.changed,
+          changes: data.changes.map(
+            ({
+              description,
+              amount,
+              date,
+              lastReviewed,
+              previousAmount,
+              previousDate,
+              resolved,
+              status,
+              archived
+            }) => ({
+              description,
+              amount,
+              date,
+              lastReviewed,
+              previousAmount,
+              previousDate,
+              resolved,
+              status,
+              archived
+            })
+          ),
           batch,
           items: items.map(({ id, name }) => ({ id, name })),
           rows: data.rows.map((row) => {
             const { amount, description, accountId, date, duplicate, category, paymentHint } = row
             return {
+              ignored: row.ignored,
+              previous: row.previous,
               candidates:
                 live && duplicate
                   ? existing
@@ -382,6 +465,8 @@ export function registerBank() {
       if (matches.length > review.rows.length) throw new BankError('Review the selection again.')
       for (const [i, row] of review.rows.entries()) {
         const id = matches[i]
+        if (row.ignored && (id || selected.has(i)))
+          throw new BankError('Restore ignored entries before importing.')
         if (refs.has(row.bankRef)) throw new BankError('Activity changed. Review again.')
         if (id) {
           const tx = existing.find((t) => t.id === id)
