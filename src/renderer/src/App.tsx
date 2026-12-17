@@ -36,6 +36,7 @@ function App(): React.JSX.Element {
   const [groupPreferences, setGroupPreferences] = useState<Record<string, Record<string, boolean>>>(
     {}
   )
+  const [reviewMonth, setReviewMonth] = useState<string>()
   const [currentView, setCurrentView] = useState<ViewType>('dashboard')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showBudgetManager, setShowBudgetManager] = useState(false)
@@ -168,6 +169,7 @@ function App(): React.JSX.Element {
         <Navigation
           currentView={currentView}
           onViewChange={(view) => {
+            setReviewMonth(undefined)
             setFocusItem(undefined)
             setCurrentView(view)
           }}
@@ -239,7 +241,14 @@ function App(): React.JSX.Element {
                         setFocusItem({ month: currentMonth, id })
                         setCurrentView('budget')
                       }}
-                      onTransactions={() => setCurrentView('transactions')}
+                      onReviewTransactions={() => {
+                        setReviewMonth(currentMonth)
+                        setCurrentView('transactions')
+                      }}
+                      onTransactions={() => {
+                        setReviewMonth(undefined)
+                        setCurrentView('transactions')
+                      }}
                       budget={budget}
                       items={monthItems}
                       transactions={transactions}
@@ -255,6 +264,7 @@ function App(): React.JSX.Element {
                   )}
                   {currentView === 'transactions' && (
                     <TransactionsView
+                      reviewOutsidePlan={currentMonth === reviewMonth}
                       budget={budget}
                       uncategorizedId={uncategorizedId}
                       transactions={transactions}
