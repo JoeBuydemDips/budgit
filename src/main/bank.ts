@@ -14,7 +14,7 @@ import {
   type BankCache,
   type Post
 } from './plaid'
-import { bankKind, suggestItem, displayMerchant } from '../shared/bankReview'
+import { bankPaymentPairs, bankKind, suggestItem, displayMerchant } from '../shared/bankReview'
 import { getBudgetCategories, getBudgetDisplayItems } from '../shared/budgetCategories'
 import {
   getBudgetByMonth,
@@ -390,6 +390,20 @@ export function registerBank() {
           linked.add(id)
         }
       }
+      const confirmed = new Set(req.confirmedPayments)
+      const entries = review.rows
+      const pairs = bankPaymentPairs(entries).filter(
+        ([i, j]) => confirmed.has(i) && selected.has(i) && selected.has(j)
+      )
+      if (
+        pairs.length !== confirmed.size ||
+        pairs.some((pair) => pair.some((i) => existing.some((t) => canMatch(entries[i], t))))
+      )
+        throw new BankError('Payment selection changed. Review both sides again.')
+      const paymentRefs = pairs.map(([i, j]): [string, string] => [
+        entries[i].bankRef,
+        entries[j].bankRef
+      ])
       const choices = review.rows.flatMap((row, i) =>
         selected.has(i) || matches[i]
           ? [
@@ -409,8 +423,13 @@ export function registerBank() {
       if (!rows.length || rows.length !== selected.size + linked.size)
         throw new BankError('Review the selection again.')
       review = undefined
-      const result = importTransactions(rows, undefined, choices)
-      return { ...state(), imported: result.imported, matched: linked.size }
+      const result = importTransactions(rows, undefined, choices, paymentRefs)
+      return {
+        ...state(),
+        imported: result.imported,
+        matched: linked.size,
+        paymentCount: pairs.length
+      }
     } else throw new BankError('Reopen bank sync to refresh your connection.')
     return state()
   }

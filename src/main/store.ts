@@ -1250,7 +1250,8 @@ export function importTransactions(
     card?: string
   }>,
   targetMonth?: string,
-  choices?: (ImportChoice & { matchId?: string })[]
+  choices?: (ImportChoice & { matchId?: string })[],
+  paymentRefs: [string, string][] = []
 ): ImportResult {
   if (choices && choices.length !== transactions.length)
     throw new Error('Review the statement again.')
@@ -1315,6 +1316,15 @@ export function importTransactions(
     imported++
   }
 
+  // Link only newly imported rows. If either was skipped, abort before committing either side.
+  for (const [outRef, inRef] of paymentRefs) {
+    const out = newTransactions.find((t) => t.bankRef === outRef)
+    const incoming = newTransactions.find((t) => t.bankRef === inRef)
+    if (!out || !incoming || !canPair(out, incoming))
+      throw new Error('Review both sides of the payment again.')
+    out.transfer = { peerId: incoming.id }
+    incoming.transfer = { peerId: out.id }
+  }
   if (matched || newTransactions.length > 0) {
     store.set({ transactions: [...existingTransactions, ...newTransactions], learnedMappings })
 

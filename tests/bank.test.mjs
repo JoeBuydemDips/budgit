@@ -14,7 +14,8 @@ const hooks = registerHooks({
 })
 const { readMonth, syncActivity, reviewMonth, BankError, canMatch } =
   await import('../src/main/plaid.ts')
-const { bankKind, suggestItem, displayMerchant } = await import('../src/shared/bankReview.ts')
+const { bankPaymentPairs, bankKind, suggestItem, displayMerchant } =
+  await import('../src/shared/bankReview.ts')
 hooks.deregister()
 const checking = { account_id: 'a', subtype: 'checking' }
 const card = { account_id: 'b', subtype: 'credit card' }
@@ -292,4 +293,40 @@ test('matching requires the same month, day, amount, direction and compatible ac
       .rows.length,
     0
   )
+})
+
+test('one bulk checking payment pairs with its card credit, leaving purchases separate', async () => {
+  const debit = { ...row, name: 'CAPITAL ONE MOBILE PMT', date: '2026-01-20' }
+  const credit = {
+    ...row,
+    name: 'Payment Thank You',
+    transaction_id: 'payment',
+    account_id: 'b',
+    amount: -350,
+    date: '2026-01-24'
+  }
+  const purchases = [150, 200].map((amount, i) => ({
+    ...debit,
+    account_id: 'b',
+    amount,
+    name: 'Shop',
+    transaction_id: 'buy' + i
+  }))
+  const { rows } = await read(fixture([{ ...page, added: [credit, ...purchases, debit] }]))
+  assert.deepEqual(bankPaymentPairs(rows), [[3, 0]])
+  const [incoming, , , out] = rows
+  for (const patch of [
+    { duplicate: true },
+    { accountId: out.accountId },
+    { date: '2026-01-28' },
+    { amount: -350.01 },
+    { description: 'Capital One payment refund' },
+    { description: 'Capital One payment reversal' },
+    { description: 'Capital One' }
+  ]) {
+    assert.deepEqual(bankPaymentPairs([out, { ...incoming, ...patch }]), [])
+  }
+  assert.deepEqual(bankPaymentPairs([out, incoming, { ...incoming, duplicate: true }]), [])
+  assert.deepEqual(bankPaymentPairs([out, incoming, out]), [])
+  assert.deepEqual(bankPaymentPairs([out]), [])
 })

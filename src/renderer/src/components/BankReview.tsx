@@ -9,7 +9,7 @@ import {
   ChevronDown
 } from 'lucide-react'
 import type { BankState, BankRequest } from '../../../shared/bank'
-import { bankKind } from '../../../shared/bankReview'
+import { bankPaymentPairs, bankKind } from '../../../shared/bankReview'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency } from '@/lib/utils'
 
@@ -31,13 +31,60 @@ const styles = {
 } as const
 
 type Preview = NonNullable<BankState['preview']>
+export function PaymentExample({ month }: { month: string }) {
+  const entry = (
+    day: string,
+    description: string,
+    amount: number,
+    accountId: Preview['accounts'][number] = 'capital-one-credit'
+  ) => ({
+    date: month + '-' + day,
+    description,
+    amount,
+    accountId,
+    duplicate: false,
+    suggestion: ''
+  })
+  const rows = [
+    entry('03', 'Groceries', 150),
+    entry('07', 'Utilities', 200),
+    entry('12', 'Capital One mobile payment', 350, 'capital-one-checking'),
+    entry('14', 'Payment Thank You', -350)
+  ]
+  return (
+    <details className="border-t pt-3 text-sm">
+      <summary className="cursor-pointer text-muted-foreground">Try a sample card payment</summary>
+      <p className="my-3 text-xs text-muted-foreground">
+        Local example · Two purchases and one payment shown on both accounts. Toggle the payment to
+        see how spending changes.
+      </p>
+      <BankReview
+        sandbox
+        example
+        busy={false}
+        run={() => undefined}
+        preview={{
+          batch: 'example',
+          items: [],
+          rows,
+          pending: 0,
+          changed: 0,
+          accounts: ['capital-one-checking', 'capital-one-credit']
+        }}
+      />
+    </details>
+  )
+}
+
 export function BankReview({
   preview,
+  example = false,
   sandbox,
   busy,
   run
 }: {
   preview: Preview
+  example?: boolean
   sandbox: boolean
   busy: boolean
   run: (req: BankRequest) => void
@@ -47,6 +94,9 @@ export function BankReview({
   const [selected, setSelected] = useState(() => rows.map((row) => !row.duplicate))
   const [matches, setMatches] = useState(() => rows.map(() => ''))
   const [remember, setRemember] = useState(() => rows.map(() => false))
+  const pairs = bankPaymentPairs(rows)
+  const [confirmed, setConfirmed] = useState<number[]>([])
+  const linked = new Set(pairs.filter(([i]) => confirmed.includes(i)).flat())
   const matched = matches.filter(Boolean).length
   const [focused, setFocused] = useState(false)
   const [expanded, setExpanded] = useState<number>()
@@ -95,6 +145,59 @@ export function BankReview({
           duplicates
         </span>
       </div>
+      {pairs.map(([i, j]) => {
+        const checking = rows[i],
+          card = rows[j]
+        const checked = confirmed.includes(i)
+        const enabled = selected[i] && selected[j]
+        return (
+          <label
+            key={i}
+            className="flex items-start gap-3 rounded-xl border bg-muted/30 p-3 text-sm"
+          >
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={checked}
+              disabled={busy || !enabled}
+              onChange={(e) =>
+                setConfirmed(
+                  e.target.checked ? [...confirmed, i] : confirmed.filter((v) => v !== i)
+                )
+              }
+            />
+            <span className="min-w-0 space-y-1">
+              <span className="block font-medium">
+                {sandbox ? 'Practice confirming' : 'Confirm'} {formatCurrency(checking.amount)} card
+                payment
+              </span>
+              <span className="block break-words text-xs text-muted-foreground">
+                Checking · {checking.date} · {checking.description}
+              </span>
+              <span className="block break-words text-xs text-muted-foreground">
+                Credit card · {card.date} · {card.description}
+              </span>
+              <span className="block text-xs">
+                {!enabled
+                  ? 'Select both entries to link them.'
+                  : checked
+                    ? sandbox
+                      ? 'Practice only · Excluded from spending and income.'
+                      : 'Linked on import · No effect on spending or income.'
+                    : 'Link both entries as one transfer. Purchases still count.'}
+              </span>
+            </span>
+          </label>
+        )
+      })}
+      {sandbox && example && (
+        <p role="status" className="text-sm font-medium">
+          Example spending ·{' '}
+          {formatCurrency(
+            rows.reduce((sum, row, i) => sum + (linked.has(i) ? 0 : Math.max(0, row.amount)), 0)
+          )}
+        </p>
+      )}
       {preview.changed > 0 && (
         <p role="alert" className="text-sm">
           {preview.changed} saved entries changed or were removed at the bank. Review them in
@@ -122,7 +225,7 @@ export function BankReview({
                     <input
                       aria-label={'Include ' + name + ' ' + row.date}
                       type="checkbox"
-                      disabled={busy || !!matches[i]}
+                      disabled={busy || !!matches[i] || linked.has(i)}
                       checked={selected[i]}
                       onChange={(e) =>
                         setSelected(selected.map((v, j) => (i === j ? e.target.checked : v)))
@@ -195,7 +298,7 @@ export function BankReview({
                         tone
                       )}
                     >
-                      {title}
+                      {linked.has(i) ? 'Card payment · Linked' : title}
                     </span>
                   </div>
                 </div>
@@ -248,10 +351,9 @@ export function BankReview({
                         {items.find((item) => item.id === row.suggestion)?.name}
                       </p>
                     )}
-                    {kind === 'payment' && (
+                    {kind === 'payment' && !linked.has(i) && (
                       <p>
-                        After import, review both sides in Transactions. Only confirmed card
-                        payments are excluded from spending.
+                        Confirm a suggested pair above or review it in Transactions after import.
                       </p>
                     )}
                     {kind === 'transfer' && (
@@ -271,7 +373,7 @@ export function BankReview({
           Select a merchant to see the original description.{' '}
           {sandbox
             ? 'Changes here are for practice only.'
-            : 'Check suggested items before importing. Card payments need confirmation after import.'}
+            : 'Review unconfirmed payments in Transactions after import.'}
         </p>
         {!sandbox && (
           <Button
@@ -283,6 +385,7 @@ export function BankReview({
                 indices,
                 itemIds,
                 matches,
+                confirmedPayments: confirmed,
                 remember: indices.filter((i) => remember[i] && itemIds[i])
               })
             }

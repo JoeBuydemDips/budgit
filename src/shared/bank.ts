@@ -16,6 +16,7 @@ export type BankRequest =
       indices: number[]
       itemIds: string[]
       matches?: string[]
+      confirmedPayments?: number[]
       remember?: number[]
     }
 
@@ -42,6 +43,7 @@ export interface BankState {
   waiting?: number
   changed?: number
   refresh?: 'requested' | 'unavailable' | 'recent'
+  paymentCount?: number
   matched?: number
   health: 'idle' | 'ready' | 'attention' | 'renew' | 'choose'
   options?: BankOption[]

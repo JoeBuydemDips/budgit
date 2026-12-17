@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Landmark, RefreshCw } from 'lucide-react'
 import type { BankRequest, BankState } from '../../../shared/bank'
-import { BankReview } from './BankReview'
+import { BankReview, PaymentExample } from './BankReview'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -186,6 +186,9 @@ export function BankSync({
                   '. Only selected rows are added.'}
             </DialogDescription>
           </DialogHeader>
+          {state && sandbox && !preview && !state.options && !state.linking && (
+            <PaymentExample key={month} month={month} />
+          )}
           {state && !state.configured && (
             <div className="space-y-2 text-sm">
               <p>
@@ -430,8 +433,8 @@ export function BankSync({
               )}
               {state.imported !== undefined && (
                 <p role="status">
-                  {state.imported} imported · {state.matched ?? 0} matched. Review payments in
-                  Transactions.
+                  {state.imported} imported · {state.matched ?? 0} matched ·{' '}
+                  {state.paymentCount ?? 0} payments linked. Review or undo links in Transactions.
                 </p>
               )}
             </>
