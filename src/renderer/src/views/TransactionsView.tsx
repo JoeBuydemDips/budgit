@@ -1,3 +1,4 @@
+import { outsidePlan } from '@/lib/spendingReview'
 import { useEffect, useState } from 'react'
 import {
   Plus,
@@ -40,6 +41,7 @@ import {
 import type { Budget, BudgetItem, Transaction } from '../../../shared/types'
 
 interface TransactionsViewProps {
+  reviewOutsidePlan?: boolean
   budget: Budget | null
   uncategorizedId?: string
   transactions: Transaction[]
@@ -54,6 +56,7 @@ interface TransactionsViewProps {
 }
 
 export function TransactionsView({
+  reviewOutsidePlan,
   budget,
   uncategorizedId,
   transactions,
@@ -69,7 +72,8 @@ export function TransactionsView({
   const [filterItem, setFilterItem] = useState<string>('all')
   const categories = getBudgetCategories(budget, items)
   const categoriesByItem = getCategoriesByItem(categories)
-  const [filterCategory, setFilterCategory] = useState('all')
+  const initialCategory = reviewOutsidePlan ? 'outside-plan' : 'all'
+  const [filterCategory, setFilterCategory] = useState(initialCategory)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -85,12 +89,12 @@ export function TransactionsView({
 
   useEffect(() => {
     setFilterItem('all')
-    setFilterCategory('all')
+    setFilterCategory(initialCategory)
     setStartDate('')
     setEndDate('')
     setSearchQuery('')
     setSelectedTransactions([])
-  }, [currentMonth])
+  }, [currentMonth, initialCategory])
 
   const handleSelectAll = () => {
     setSelectedTransactions(filteredTransactions.map((t) => t.id))
@@ -133,7 +137,9 @@ export function TransactionsView({
     const transactionDate = txn.date.split('T')[0]
 
     if (filterItem !== 'all' && txn.itemId !== filterItem) return false
-    if (
+    if (filterCategory === 'outside-plan') {
+      if (!outsidePlan(txn, categoriesByItem, uncategorizedId)) return false
+    } else if (
       filterCategory !== 'all' &&
       (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory
     )
@@ -235,6 +241,7 @@ export function TransactionsView({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All categories</SelectItem>
+                    <SelectItem value="outside-plan">Outside the plan</SelectItem>
                     {categories.map(({ id, name }) => (
                       <SelectItem key={id} value={id}>
                         {name}

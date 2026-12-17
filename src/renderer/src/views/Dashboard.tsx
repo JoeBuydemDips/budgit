@@ -1,3 +1,4 @@
+import { outsidePlan } from '@/lib/spendingReview'
 import { categoryIcon } from '@/lib/categoryIcons'
 import { useState } from 'react'
 import {
@@ -57,6 +58,11 @@ const accents = [
     ink: 'text-violet-700 [.dark_&]:text-violet-300'
   }
 ]
+// Display tolerance only. All balances and spending totals retain their cents.
+const alertThreshold = 1
+function needsAlert(balance: number) {
+  return balance <= -alertThreshold
+}
 const warning = 'text-rose-700 [.dark_&]:text-rose-300'
 function percentage(value: number, limit: number) {
   if (limit <= 0) return 'No plan'
@@ -66,42 +72,10 @@ function percentage(value: number, limit: number) {
   if (rate > 100 && rate < 101) return '>100% used'
   return Math.round(rate) + '% used'
 }
-function Insight({
-  children,
-  onClick,
-  tone
-}: {
-  children: React.ReactNode
-  onClick: () => void
-  tone: 'ok' | 'review' | 'over'
-}) {
-  const Icon = tone === 'ok' ? CircleCheck : CircleAlert
-  return (
-    <button
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition-colors hover:bg-muted',
-        tone === 'ok' ? 'bg-emerald-500/10' : tone === 'over' ? 'bg-rose-500/10' : 'bg-amber-500/10'
-      )}
-    >
-      <Icon
-        className={cn(
-          'size-4 shrink-0',
-          tone === 'ok'
-            ? accents[0].ink
-            : tone === 'over'
-              ? warning
-              : 'text-amber-700 [.dark_&]:text-amber-300'
-        )}
-      />
-      <span>{children}</span>
-      <ArrowRight className="ml-auto size-4 shrink-0" />
-    </button>
-  )
-}
 interface DashboardProps {
   budgets: Budget[]
   onReviewItem: (id: string) => void
+  onReviewTransactions: () => void
   onTransactions: () => void
   budget: BudgetWithComputed | null
   items: BudgetItem[]
@@ -116,6 +90,7 @@ interface DashboardProps {
 export function Dashboard({
   budgets,
   onReviewItem,
+  onReviewTransactions,
   onTransactions,
   budget,
   items,
@@ -284,7 +259,10 @@ export function Dashboard({
     })
     .filter((g) => g.rows.length)
 
-  const { totalSpentAll: spent, uncategorizedSpent, leftToBudget } = budget.computed
+  const { totalSpentAll: spent, leftToBudget } = budget.computed
+  const uncategorizedId = items.find((item) => item.name === 'Uncategorized')?.id
+  const unmatched = transactions.filter((tx) => outsidePlan(tx, categoriesByItem, uncategorizedId))
+  const unlinked = cents(unmatched.reduce((sum, tx) => sum + tx.amount, 0))
   const limit = budget.allocations.reduce((n, a) => n + a.planned, 0)
   const carryover = budget.allocations.reduce((n, a) => n + a.carryover, 0)
   const left = cents(limit - spent)
@@ -292,7 +270,7 @@ export function Dashboard({
   const received = budget.incomeSources?.reduce((n, i) => n + i.received, 0)
   const over = groups
     .flatMap((g) => g.rows)
-    .filter((r) => r.left < 0)
+    .filter((r) => needsAlert(r.left))
     .sort((a, b) => a.left - b.left)
   const recentTransactions = [...transactions]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -304,13 +282,21 @@ export function Dashboard({
       budget.incomeTotal,
       budget.incomeSources?.length ? formatCurrency(received) + ' received' : 'No income sources'
     ],
-    ['Total spent', spent, 'Includes all recorded outflows'],
     [
-      left < 0 ? 'Over plan' : 'Remaining Budget',
+      'Total spent',
+      spent,
+      unlinked
+        ? formatCurrency(cents(spent - unlinked)) + ' linked to budget items'
+        : 'Includes all recorded outflows'
+    ],
+    [
+      needsAlert(left) ? 'Over plan' : left < 0 ? 'Above plan by' : 'Remaining Budget',
       Math.abs(left),
-      left < 0
-        ? 'Recorded spending exceeds this month’s assignments.'
-        : 'Assigned this month minus recorded spending.'
+      unlinked
+        ? 'Includes ' + formatCurrency(unlinked) + ' awaiting review.'
+        : left < 0
+          ? 'Recorded spending exceeds this month’s assignments.'
+          : 'Assigned this month minus recorded spending.'
     ],
     savings
       ? ([
@@ -395,7 +381,7 @@ export function Dashboard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">
             Monthly budget{' '}
-            <span className={cn('ml-2 text-sm', left < 0 ? warning : accents[0].ink)}>
+            <span className={cn('ml-2 text-sm', needsAlert(left) ? warning : accents[0].ink)}>
               {percentage(spent, limit)}
             </span>
           </h2>
@@ -408,7 +394,7 @@ export function Dashboard({
           <div
             className={cn(
               'h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500',
-              left < 0 ? 'bg-rose-500' : 'bg-primary'
+              needsAlert(left) ? 'bg-rose-500' : 'bg-primary'
             )}
             style={{ width: used + '%' }}
           />
@@ -432,44 +418,72 @@ export function Dashboard({
             </span>
           )}
         </div>
-        <div className="space-y-2">
-          {!over.length && !uncategorizedSpent && !assign && left >= 0 && (
-            <Insight tone="ok" onClick={onNavigateToBudget}>
-              {limit
-                ? 'All income assigned and spending within plan'
-                : 'Start assigning your monthly income'}
-            </Insight>
-          )}
-          {left < 0 && !over.length && (
-            <Insight tone="over" onClick={onNavigateToBudget}>
-              {formatCurrency(-left)} above this month’s assignments
-            </Insight>
-          )}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-3 text-sm">
           {assign !== 0 && (
-            <Insight tone={assign > 0 ? 'review' : 'over'} onClick={onNavigateToBudget}>
+            <button
+              className="flex items-center gap-1.5 hover:underline"
+              onClick={onNavigateToBudget}
+            >
+              <CircleAlert className="size-4 text-amber-600 [.dark_&]:text-amber-300" />
               {formatCurrency(Math.abs(assign))}{' '}
               {assign > 0 ? 'left to assign' : 'assigned above income'}
-            </Insight>
+            </button>
           )}
-          {uncategorizedSpent > 0 && (
-            <Insight tone="review" onClick={onTransactions}>
-              {formatCurrency(uncategorizedSpent)} in uncategorized expenses
-            </Insight>
+          {unlinked > 0 && (
+            <button
+              className="flex items-center gap-1.5 text-left hover:underline"
+              onClick={onReviewTransactions}
+            >
+              <ArrowUpRight className="size-4 shrink-0" />
+              <span>
+                Review {unmatched.length} {unmatched.length === 1 ? 'outflow' : 'outflows'} outside
+                the plan · {formatCurrency(unlinked)}
+              </span>
+            </button>
           )}
-          {over.map((r) => (
-            <Insight key={r.id} tone="over" onClick={() => onReviewItem(r.id)}>
-              {r.name} · {formatCurrency(-r.left)} over plan
-            </Insight>
-          ))}
+          {!over.length && !unlinked && !assign && !needsAlert(left) && (
+            <button className="flex items-center gap-2" onClick={onNavigateToBudget}>
+              <CircleCheck className="size-4 text-primary" />
+              {limit ? 'All income assigned' : 'Start assigning your monthly income'}
+            </button>
+          )}
+          {!over.length && !unlinked && needsAlert(left) && (
+            <button onClick={onNavigateToBudget}>Review monthly assignments →</button>
+          )}
+          {over.length > 0 && (
+            <details className="group grow open:basis-full">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:underline">
+                <CircleAlert className={cn('size-4', warning)} />
+                {over.length} {over.length === 1 ? 'item' : 'items'} over budget{' '}
+                <ChevronDown className="size-4 group-open:rotate-180" />
+              </summary>
+              <div className="mt-3 max-h-56 divide-y overflow-y-auto rounded-xl bg-muted/50 px-3 tabular-nums">
+                {over.map((r) => (
+                  <button
+                    key={r.id}
+                    onClick={() => onReviewItem(r.id)}
+                    className="flex w-full flex-wrap items-center gap-x-4 py-2 text-left hover:text-primary"
+                  >
+                    <span className="flex-1 font-medium">{r.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {formatCurrency(r.spent)} of {formatCurrency(r.limit)}
+                    </span>
+                    <span className={cn('min-w-24 text-right', warning)}>
+                      {formatCurrency(-r.left)} over
+                    </span>
+                    <ArrowRight className="size-3.5" />
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       </Card>
       <div className="grid items-start gap-5 min-[1150px]:grid-cols-2">
         <CategoryPanel
           groups={groups}
           carryover={carryover}
-          uncategorized={uncategorizedSpent}
           onReviewItem={onReviewItem}
-          onTransactions={onTransactions}
           onNavigateToBudget={onNavigateToBudget}
         />
         <SpendingHistory
@@ -581,7 +595,7 @@ function cents(amount: number): number {
 }
 function Balance({ amount }: { amount: number }) {
   return (
-    <span className={cn('text-xs', amount < 0 ? warning : 'text-muted-foreground')}>
+    <span className={cn('text-xs', needsAlert(amount) ? warning : 'text-muted-foreground')}>
       {amount === 0
         ? 'Fully used'
         : formatCurrency(Math.abs(amount)) + (amount < 0 ? ' over plan' : ' left')}
@@ -606,24 +620,25 @@ function usage(group: SpendingGroup) {
 function CategoryPanel({
   groups,
   carryover,
-  uncategorized,
   onReviewItem,
-  onTransactions,
   onNavigateToBudget
-}: Pick<DashboardProps, 'onReviewItem' | 'onTransactions' | 'onNavigateToBudget'> & {
+}: Pick<DashboardProps, 'onReviewItem' | 'onNavigateToBudget'> & {
   groups: SpendingGroup[]
   carryover: number
-  uncategorized: number
 }) {
   const [sort, setSort] = useState('spent')
   const sorted = [...groups]
   if (sort === 'spent') sorted.sort((a, b) => b.spent - a.spent)
   if (sort === 'limit') sorted.sort((a, b) => usage(b) - usage(a) || b.spent - a.spent)
-  const over = groups.filter((g) => cents(g.limit - g.spent) < 0).length
+  const balances = groups.map((g) => cents(g.limit - g.spent))
+  const over = balances.filter(needsAlert).length
+  const minor = balances.filter((value) => value < 0 && !needsAlert(value)).length
   const help =
     'Category balances include ' +
     formatCurrency(carryover) +
-    ' in carryover, separate from this month’s budget. Select a category to see its items.'
+    ' in carryover, separate from this month’s budget. Select a category to see its items. Alerts start at ' +
+    formatCurrency(alertThreshold) +
+    ' over budget.'
   return (
     <Card className="min-w-0">
       <CardHeader className="gap-3 pb-4">
@@ -665,7 +680,7 @@ function CategoryPanel({
           <div className="flex flex-wrap gap-4 text-xs font-medium">
             <span className={cn('flex items-center gap-1.5', accents[0].ink)}>
               <CircleCheck className="size-3.5" />
-              {groups.length - over} within budget
+              {groups.length - over - minor} within budget
             </span>
             <span
               className={cn('flex items-center gap-1.5', over ? warning : 'text-muted-foreground')}
@@ -673,6 +688,11 @@ function CategoryPanel({
               <CircleAlert className="size-3.5" />
               {over} over budget
             </span>
+            {minor > 0 && (
+              <span className="text-muted-foreground">
+                {minor} over by less than {formatCurrency(alertThreshold)}
+              </span>
+            )}
           </div>
         )}
       </CardHeader>
@@ -735,10 +755,10 @@ function CategoryPanel({
                       <span
                         className={cn(
                           'flex items-center gap-1',
-                          left < 0 && 'rounded-md bg-rose-500/10 px-1.5 py-0.5'
+                          needsAlert(left) && 'rounded-md bg-rose-500/10 px-1.5 py-0.5'
                         )}
                       >
-                        {left < 0 && <CircleAlert className={cn('size-3.5', warning)} />}
+                        {needsAlert(left) && <CircleAlert className={cn('size-3.5', warning)} />}
                         <Balance amount={left} />
                       </span>
                     </span>
@@ -766,11 +786,6 @@ function CategoryPanel({
             )
           })}
         </div>
-        {uncategorized > 0 && (
-          <Button variant="link" className="px-0" onClick={onTransactions}>
-            {formatCurrency(uncategorized)} uncategorized <ArrowRight />
-          </Button>
-        )}
       </CardContent>
     </Card>
   )

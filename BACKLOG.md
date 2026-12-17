@@ -9,6 +9,8 @@
 
 ## Dashboard charts and insights
 
+- Verify the compact overage list and Outside the plan filter in the desktop preview. The $1 alert threshold affects display only. Review recovered item mappings before making any changes to historical spending.
+
 - Review the dashboard preview with Kingsley, especially the separation of monthly assignments from category carryover, category drill-downs, same-day comparisons, and the six-month view. Check the new card tints, spending and calendar markers, chart contrast in both themes, and category sorting, expansion, and item navigation at narrow window widths before installation.
 - Let users mark fixed commitments and flexible spending before estimating discretionary money or flagging low balances. A large early bill alone should not trigger a warning.
 - Decide how to distinguish actual savings transfers and giving from planned amounts, including renamed categories, before adding goal progress or historical savings comparisons.
