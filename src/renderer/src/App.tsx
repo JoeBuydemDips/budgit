@@ -264,6 +264,15 @@ function App(): React.JSX.Element {
                   )}
                   {currentView === 'transactions' && (
                     <TransactionsView
+                      budgets={budgets}
+                      onImportRefresh={async () => {
+                        await Promise.all([
+                          refreshItems(),
+                          refreshTransactions(),
+                          refreshBudget(),
+                          refreshBudgets()
+                        ])
+                      }}
                       key={currentMonth}
                       onPaymentChange={async () => {
                         await Promise.all([

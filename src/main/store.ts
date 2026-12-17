@@ -1,3 +1,5 @@
+import { transactionKey } from '../shared/transactionEntry'
+import type { ImportChoice } from '../shared/types'
 import { canPair } from '../shared/cardPayments'
 import type { PaymentDecision } from '../shared/types'
 import Store from 'electron-store'
@@ -1239,8 +1241,11 @@ export function importTransactions(
     date: string
     card?: string
   }>,
-  targetMonth?: string
+  targetMonth?: string,
+  choices?: ImportChoice[]
 ): ImportResult {
+  if (choices && choices.length !== transactions.length)
+    throw new Error('Review the statement again.')
   const items = store.get('items')
   const uncategorizedItemId = getOrCreateUncategorizedItem()
   const existingTransactions = store.get('transactions')
@@ -1251,63 +1256,22 @@ export function importTransactions(
 
   const newTransactions: Transaction[] = []
 
-  for (const tx of transactions) {
-    // Find matching item with improved matching
-    let itemId = findMatchingItem(tx.itemName, items)
-
-    // For income transactions (positive amounts), prioritize income items
-    if (!itemId && tx.amount > 0) {
-      // This is an income transaction - try to match against income items
-      const incomeItems = items.filter(
-        (itm) =>
-          itm.name.toLowerCase().includes('income') ||
-          itm.name.toLowerCase().includes('salary') ||
-          itm.name.toLowerCase().includes('payroll') ||
-          itm.name.toLowerCase().includes('freelance') ||
-          itm.name.toLowerCase().includes('dividend') ||
-          itm.name.toLowerCase().includes('interest') ||
-          itm.name.toLowerCase().includes('investment')
-      )
-
-      // Try fuzzy matching against income items
-      for (const incomeItem of incomeItems) {
-        const normalizedDesc = tx.description.toLowerCase()
-        const normalizedItemName = incomeItem.name.toLowerCase()
-
-        if (
-          normalizedDesc.includes(normalizedItemName) ||
-          normalizedItemName.includes(normalizedDesc) ||
-          // Check for common income keywords in description
-          (normalizedDesc.includes('deposit') && normalizedItemName.includes('salary')) ||
-          (normalizedDesc.includes('payroll') && normalizedItemName.includes('salary')) ||
-          (normalizedDesc.includes('direct deposit') && normalizedItemName.includes('salary'))
-        ) {
-          itemId = incomeItem.id
-          break
-        }
-      }
-    }
-
-    if (!itemId) {
-      // Assign to Uncategorized item for manual assignment
-      itemId = uncategorizedItemId
-    }
-
-    // Check for duplicate (same date, item, amount, description, card)
-    const isDuplicate = existingTransactions.some(
-      (existing) =>
-        existing.date === tx.date &&
-        existing.itemId === itemId &&
-        existing.amount === tx.amount &&
-        existing.description === tx.description &&
-        existing.card === tx.card
-    )
-
-    if (isDuplicate) {
+  const learnedMappings = store.get('learnedMappings')
+  const seen = new Set(existingTransactions.map(transactionKey))
+  const itemIds = new Set(items.map((item) => item.id))
+  for (const [index, tx] of transactions.entries()) {
+    const choice = choices?.[index]
+    const key = transactionKey(tx)
+    if ((choice && !choice.include) || (seen.has(key) && !choice?.duplicate)) {
       skipped++
       continue
     }
-
+    const itemId = choice
+      ? choice.itemId || uncategorizedItemId
+      : (findMatchingItem(tx.itemName, items) ?? uncategorizedItemId)
+    if (!itemIds.has(itemId) && itemId !== uncategorizedItemId)
+      throw new Error('Budget items changed. Review the statement again.')
+    seen.add(key)
     const newTx: Transaction = {
       id: uuidv4(),
       budgetMonth: targetMonth || tx.budgetMonth,
@@ -1319,12 +1283,15 @@ export function importTransactions(
       card: tx.card
     }
 
+    if (choice?.remember && choice.itemId && tx.description.trim()) {
+      learnItemMapping(tx.description, itemId, learnedMappings, true)
+    }
     newTransactions.push(newTx)
     imported++
   }
 
   if (newTransactions.length > 0) {
-    store.set('transactions', [...existingTransactions, ...newTransactions])
+    store.set({ transactions: [...existingTransactions, ...newTransactions], learnedMappings })
 
     // Update budget spent amounts for affected months
     const affectedMonths = new Set(newTransactions.map((tx) => tx.budgetMonth))

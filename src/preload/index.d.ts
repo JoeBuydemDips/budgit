@@ -1,3 +1,4 @@
+import type { ImportChoice } from '../shared/types'
 import type { PaymentDecision } from '../shared/types'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
@@ -158,6 +159,7 @@ interface BudgetAPI {
   ) => Promise<{
     transactions: Array<{
       budgetMonth: string
+      duplicate: boolean
       itemName: string
       amount: number
       description: string
@@ -176,6 +178,7 @@ interface BudgetAPI {
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string
+      choices?: ImportChoice[]
     }
   ) => Promise<{
     success: boolean

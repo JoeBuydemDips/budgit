@@ -340,8 +340,8 @@ export function SettingsView({
           <div className="space-y-2">
             <Label className="text-base font-medium">Import Data</Label>
             <p className="text-sm text-muted-foreground">
-              Import budgets or transactions from CSV files. Duplicate transactions will be
-              skipped.
+              Import budgets or transactions from CSV files. Review possible duplicates before
+              importing.
             </p>
             <div className="flex flex-col sm:flex-row gap-2 pt-2">
               <Button
@@ -808,7 +808,7 @@ export function SettingsView({
                     await onRefreshTransactions()
                     setImportExportFeedback({
                       type: 'success',
-                      message: `Imported ${result.imported} transactions${result.skipped > 0 ? `, skipped ${result.skipped} duplicates` : ''}`
+                      message: `Imported ${result.imported} transactions${result.skipped > 0 ? `, skipped ${result.skipped} rows` : ''}`
                     })
                   } else {
                     setImportExportFeedback({
@@ -847,7 +847,7 @@ export function SettingsView({
           if (result.success) {
             let message = `Imported ${result.imported} transactions`
             if (result.skipped > 0) {
-              message += `, skipped ${result.skipped} duplicates`
+              message += `, skipped ${result.skipped} rows`
             }
             if (result.skippedPayments && result.skippedPayments > 0) {
               message += `, ${result.skippedPayments} payment rows skipped`

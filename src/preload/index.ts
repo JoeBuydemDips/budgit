@@ -1,3 +1,4 @@
+import type { ImportChoice } from '../shared/types'
 import type { PaymentDecision } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
@@ -195,6 +196,7 @@ const budgetApi = {
   ): Promise<{
     transactions: Array<{
       budgetMonth: string
+      duplicate: boolean
       itemName: string
       amount: number
       description: string
@@ -214,6 +216,7 @@ const budgetApi = {
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string
+      choices?: ImportChoice[]
     }
   ): Promise<{
     success: boolean
