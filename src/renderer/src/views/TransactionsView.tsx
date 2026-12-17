@@ -511,12 +511,11 @@ export function TransactionsView({
               <div>
                 <p className="font-medium">No transactions found</p>
                 <p className="text-sm text-muted-foreground">
-                  {hasActiveFilters ? 'Try adjusting your filters' : 'Start tracking your expenses'}
+                  {hasActiveFilters
+                    ? 'Try adjusting your filters'
+                    : 'Drop a CSV here or use the buttons above to get started.'}
                 </p>
               </div>
-              {!hasActiveFilters && (
-                <AddExpenseButton onRequestExpense={onRequestExpense} size="sm" className="mt-2" />
-              )}
             </div>
           </CardContent>
         </Card>
