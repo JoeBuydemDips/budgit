@@ -1,5 +1,6 @@
+import { AddExpenseButton } from '@/components/AddExpenseButton'
 import { useState, useEffect } from 'react'
-import { X, Plus, Trash2, Receipt, Search, Check } from 'lucide-react'
+import { X, ListPlus, Trash2, Receipt, Search, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -13,13 +14,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { cn, formatCurrency } from '@/lib/utils'
-import { AddTransactionDialog } from '@/components/AddTransactionDialog'
-import type {
-  BudgetItem,
-  Transaction,
-  BudgetCategory,
-  LearnedItemMapping
-} from '../../../shared/types'
+import type { BudgetItem, Transaction, BudgetCategory } from '../../../shared/types'
 import { getBudgetItemColor } from '../../../shared/budgetCategories'
 
 interface CategoryDetailPanelProps {
@@ -31,7 +26,6 @@ interface CategoryDetailPanelProps {
   }
   transactions: Transaction[]
   items: BudgetItem[]
-  learnedMappings: LearnedItemMapping[]
   currentMonth: string
   uncategorizedId?: string
   onClose: () => void
@@ -41,27 +35,25 @@ interface CategoryDetailPanelProps {
   ) => Promise<void>
   onDeleteTransaction: (id: string) => Promise<void>
   categoriesByItem: Map<string, BudgetCategory>
-  onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
+  onRequestExpense: (itemId?: string) => void
 }
 
 export function CategoryDetailPanel({
   item,
   transactions,
   items,
-  learnedMappings,
   currentMonth,
   uncategorizedId,
   onClose,
   onUpdateTransaction,
   onDeleteTransaction,
   categoriesByItem,
-  onAddTransaction
+  onRequestExpense
 }: CategoryDetailPanelProps): React.JSX.Element {
   const [showAddTransactions, setShowAddTransactions] = useState(false)
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [assigning, setAssigning] = useState(false)
-  const [showAddNewExpense, setShowAddNewExpense] = useState(false)
 
   // Reset form when dialog opens/closes
   useEffect(() => {
@@ -187,26 +179,14 @@ export function CategoryDetailPanel({
       <div className="flex-1 overflow-y-auto">
         {/* Quick Add Buttons */}
         <div className="p-4 space-y-2">
-          <Button
-            className="w-full h-12 gap-2 text-base font-medium"
-            style={{
-              backgroundColor: `${headerColor}15`,
-              color: headerColor,
-              borderColor: `${headerColor}30`
-            }}
-            variant="outline"
-            onClick={() => setShowAddNewExpense(true)}
-          >
-            <Plus className="h-5 w-5" />
-            Add New Expense
-          </Button>
-          <Button
-            className="w-full h-12 gap-2 text-base font-medium"
-            variant="outline"
-            onClick={() => setShowAddTransactions(true)}
-          >
-            <Plus className="h-5 w-5" />
-            Assign from Available
+          <AddExpenseButton
+            onRequestExpense={onRequestExpense}
+            itemId={item.id}
+            className="w-full"
+          />
+          <Button className="w-full" variant="outline" onClick={() => setShowAddTransactions(true)}>
+            <ListPlus className="h-5 w-5" />
+            Assign existing transactions
           </Button>
         </div>
 
@@ -276,17 +256,6 @@ export function CategoryDetailPanel({
         </div>
       </div>
 
-      {/* Add New Expense Dialog */}
-      <AddTransactionDialog
-        open={showAddNewExpense}
-        onOpenChange={setShowAddNewExpense}
-        items={items}
-        learnedMappings={learnedMappings}
-        currentMonth={currentMonth}
-        defaultItemId={item.id}
-        onAddTransaction={onAddTransaction}
-      />
-
       {/* Add Transactions Dialog */}
       <Dialog open={showAddTransactions} onOpenChange={setShowAddTransactions}>
         <DialogContent
@@ -294,7 +263,7 @@ export function CategoryDetailPanel({
           style={{ maxHeight: '90vh', maxWidth: '90vw', overflow: 'auto', padding: '1rem' }}
         >
           <DialogHeader>
-            <DialogTitle>Add Transactions to {item.name}</DialogTitle>
+            <DialogTitle>Assign transactions to {item.name}</DialogTitle>
             <DialogDescription>Select transactions to assign to this budget item</DialogDescription>
           </DialogHeader>
 

@@ -1,7 +1,8 @@
+import { AddExpenseButton } from '@/components/AddExpenseButton'
 import { rememberIcon } from '@/lib/categoryIcons'
 import { CategoryAppearance } from '@/components/CategoryAppearance'
 import { forwardRef, Fragment, useState, type ReactNode } from 'react'
-import { Plus, ChevronDown, Receipt, ListTree, Trash2 } from 'lucide-react'
+import { Plus, ChevronDown, ListTree, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -82,7 +83,7 @@ interface BudgetViewProps {
   onUpdateItem: (id: string, updates: Partial<BudgetItem>) => Promise<void>
   onRemoveFromBudget: (itemId: string) => Promise<void>
   onChangeCategory: (change: BudgetCategoryChange) => Promise<void>
-  onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
+  onRequestExpense: (itemId?: string) => void
   onUpdateTransaction: (
     id: string,
     updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>
@@ -110,17 +111,12 @@ export function BudgetView({
   onUpdateItem,
   onRemoveFromBudget,
   onChangeCategory,
-  onAddTransaction,
+  onRequestExpense,
   onUpdateTransaction,
   onDeleteTransaction
 }: BudgetViewProps) {
   const [addingItemIn, setAddingItemIn] = useState<string | null>(null)
   const [showAddIncomeDialog, setShowAddIncomeDialog] = useState(false)
-  const [showQuickAddDialog, setShowQuickAddDialog] = useState(false)
-  const [quickAddAmount, setQuickAddAmount] = useState('')
-  const [quickAddDescription, setQuickAddDescription] = useState('')
-  const [quickAddDate, setQuickAddDate] = useState(new Date().toISOString().split('T')[0])
-  const [quickAddItemId, setQuickAddItemId] = useState('')
   const [selectedItem, setSelectedItem] = useState<string | null>(focusItem ?? null)
   const [newItemName, setNewItemName] = useState('')
   const [newItemCategory, setNewItemCategory] = useState('')
@@ -575,14 +571,13 @@ export function BudgetView({
                                 item={item}
                                 transactions={transactions}
                                 items={items}
-                                learnedMappings={[]}
                                 currentMonth={currentMonth}
                                 onClose={() => setSelectedItem(null)}
                                 uncategorizedId={uncategorizedId}
                                 categoriesByItem={categoriesByItem}
                                 onUpdateTransaction={onUpdateTransaction}
                                 onDeleteTransaction={onDeleteTransaction}
-                                onAddTransaction={onAddTransaction}
+                                onRequestExpense={onRequestExpense}
                               />
                             </div>
                           )}
@@ -644,10 +639,7 @@ export function BudgetView({
                 Add item
               </Button>
 
-              <Button size="sm" onClick={() => setShowQuickAddDialog(true)}>
-                <Receipt className="h-4 w-4" />
-                Add expense
-              </Button>
+              <AddExpenseButton onRequestExpense={onRequestExpense} size="sm" />
             </div>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 @min-[760px]/budget:grid-cols-4">
@@ -939,113 +931,6 @@ export function BudgetView({
             </Button>
             <Button disabled={!newIncomeName || !newIncome} onClick={handleAddIncomeSource}>
               Add Income
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Quick Add Expense Dialog */}
-      <Dialog open={showQuickAddDialog} onOpenChange={setShowQuickAddDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Expense</DialogTitle>
-            <DialogDescription>Track a new expense</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-4">
-            {/* Large Amount Input */}
-            <div className="text-center">
-              <div className="relative inline-block">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-3xl text-muted-foreground">
-                  $
-                </span>
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  value={quickAddAmount}
-                  onChange={(e) => {
-                    const val = e.target.value.replace(/[^0-9.]/g, '')
-                    setQuickAddAmount(val)
-                  }}
-                  placeholder="0.00"
-                  className="text-center text-4xl font-bold h-16 pl-8 pr-4 w-48 border-primary/50 focus:border-primary"
-                  autoFocus
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="quick-date">Date</Label>
-                  <Input
-                    id="quick-date"
-                    type="date"
-                    value={quickAddDate}
-                    onChange={(e) => setQuickAddDate(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="quick-description">Description</Label>
-                  <Input
-                    id="quick-description"
-                    value={quickAddDescription}
-                    onChange={(e) => setQuickAddDescription(e.target.value)}
-                    placeholder="Optional"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Item</Label>
-                <Select value={quickAddItemId} onValueChange={setQuickAddItemId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select an item" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {groupedItems
-                      .filter((group) => !group.archived)
-                      .map((group) =>
-                        group.items.map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            <div className="flex items-center gap-2">
-                              <div
-                                className="w-2 h-2 rounded-full"
-                                style={{ backgroundColor: group.color }}
-                              />
-                              {item.name}
-                            </div>
-                          </SelectItem>
-                        ))
-                      )}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowQuickAddDialog(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!quickAddAmount || parseFloat(quickAddAmount) <= 0 || !quickAddItemId}
-              onClick={async () => {
-                const item = items.find((i) => i.id === quickAddItemId)
-                await onAddTransaction({
-                  amount: parseFloat(quickAddAmount),
-                  description: quickAddDescription || item?.name || '',
-                  date: quickAddDate,
-                  itemId: quickAddItemId,
-                  budgetMonth: currentMonth
-                })
-                setShowQuickAddDialog(false)
-                setQuickAddAmount('')
-                setQuickAddDescription('')
-                setQuickAddItemId('')
-              }}
-            >
-              Track Expense
             </Button>
           </DialogFooter>
         </DialogContent>

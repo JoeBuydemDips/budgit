@@ -1,15 +1,13 @@
+import { AddExpenseButton } from '@/components/AddExpenseButton'
+import { TransactionDialog } from '@/components/TransactionDialog'
 import { CsvImportWizard } from '@/components/CsvImportWizard'
-import { parseQuickExpense, localDay } from '../../../shared/transactionEntry'
-import { inferItemFromDescription } from '../../../shared/categoryInference'
-import type { LearnedItemMapping } from '../../../shared/types'
-import { Upload, Zap } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import { PaymentReview } from '@/components/PaymentReview'
 import { needsPaymentReview } from '../../../shared/cardPayments'
 import { ArrowLeftRight } from 'lucide-react'
 import { outsidePlan } from '@/lib/spendingReview'
 import { useEffect, useState } from 'react'
 import {
-  Plus,
   Pencil,
   Trash2,
   Search,
@@ -58,7 +56,7 @@ interface TransactionsViewProps {
   transactions: Transaction[]
   items: BudgetItem[]
   currentMonth: string
-  onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
+  onRequestExpense: (itemId?: string) => void
   onUpdateTransaction: (
     id: string,
     updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>
@@ -76,7 +74,7 @@ export function TransactionsView({
   transactions,
   items,
   currentMonth,
-  onAddTransaction,
+  onRequestExpense,
   onUpdateTransaction,
   onDeleteTransaction
 }: TransactionsViewProps) {
@@ -86,7 +84,7 @@ export function TransactionsView({
   const [droppedFile, setDroppedFile] = useState<File>()
   const [feedback, setFeedback] = useState('')
   const [dragging, setDragging] = useState(false)
-  const [showAddDialog, setShowAddDialog] = useState(false)
+
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [filterItem, setFilterItem] = useState<string>('all')
@@ -293,9 +291,7 @@ export function TransactionsView({
           <Button variant="outline" onClick={() => setImportOpen(true)}>
             <Upload /> Import CSV
           </Button>
-          <Button onClick={() => setShowAddDialog(true)}>
-            <Plus /> Add expense
-          </Button>
+          <AddExpenseButton onRequestExpense={onRequestExpense} />
         </div>
       </div>
 
@@ -519,10 +515,7 @@ export function TransactionsView({
                 </p>
               </div>
               {!hasActiveFilters && (
-                <Button size="sm" className="mt-2" onClick={() => setShowAddDialog(true)}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add your first expense
-                </Button>
+                <AddExpenseButton onRequestExpense={onRequestExpense} size="sm" className="mt-2" />
               )}
             </div>
           </CardContent>
@@ -708,40 +701,15 @@ export function TransactionsView({
         </DialogContent>
       </Dialog>
 
-      {/* Add Transaction Dialog */}
-      <TransactionDialog
-        open={showAddDialog}
-        onOpenChange={setShowAddDialog}
-        items={
-          budget
-            ? items.filter(
-                (item) =>
-                  (categoriesByItem.has(item.id) && !categoriesByItem.get(item.id)?.archived) ||
-                  item.id === uncategorizedId
-              )
-            : items
-        }
-        currentMonth={currentMonth}
-        onSave={async (data) => {
-          await onAddTransaction(data)
-          setShowAddDialog(false)
-        }}
-      />
-
-      {/* Edit Transaction Dialog */}
-      <TransactionDialog
-        open={!!editingTransaction}
-        onOpenChange={(open) => !open && setEditingTransaction(null)}
-        items={items}
-        currentMonth={currentMonth}
-        transaction={editingTransaction || undefined}
-        onSave={async (data) => {
-          if (editingTransaction) {
-            await onUpdateTransaction(editingTransaction.id, data)
-          }
-          setEditingTransaction(null)
-        }}
-      />
+      {editingTransaction && (
+        <TransactionDialog
+          items={items}
+          currentMonth={currentMonth}
+          transaction={editingTransaction}
+          onClose={() => setEditingTransaction(null)}
+          onSave={(data) => onUpdateTransaction(editingTransaction.id, data)}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!deleteConfirm} onOpenChange={(open) => !open && setDeleteConfirm(null)}>
@@ -771,222 +739,5 @@ export function TransactionsView({
         </DialogContent>
       </Dialog>
     </div>
-  )
-}
-
-interface TransactionDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  items: BudgetItem[]
-  currentMonth: string
-  transaction?: Transaction
-  onSave: (data: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
-}
-
-function TransactionDialog({
-  open,
-  onOpenChange,
-  items,
-  currentMonth,
-  transaction,
-  onSave
-}: TransactionDialogProps) {
-  const [amount, setAmount] = useState('')
-  const [itemId, setItemId] = useState('')
-  const [description, setDescription] = useState('')
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0])
-  const [saving, setSaving] = useState(false)
-  const [quick, setQuick] = useState('')
-  const [error, setError] = useState('')
-  const [learned, setLearned] = useState<LearnedItemMapping[]>([])
-  const [credit, setCredit] = useState(false)
-  useEffect(() => {
-    if (open) {
-      setQuick('')
-      setError('')
-      setCredit((transaction?.amount ?? 0) < 0)
-      void window.api
-        .getLearnedMappings()
-        .then(setLearned)
-        .catch(() => setLearned([]))
-    }
-  }, [open, transaction])
-  function fillQuick() {
-    const parsed = parseQuickExpense(quick, currentMonth)
-    if (!parsed) {
-      setError('Enter one amount, for example Walmart $85.42 yesterday.')
-      return
-    }
-    setError('')
-    setAmount(parsed.amount.toFixed(2))
-    setDescription(parsed.description)
-    setDate(parsed.date)
-    setItemId(inferItemFromDescription(parsed.description, items, learned) ?? '')
-  }
-  const valid =
-    /^\d+(?:\.\d{1,2})?$/.test(amount) &&
-    Number(amount) > 0 &&
-    Number.isSafeInteger(Math.round(Number(amount) * 100)) &&
-    date &&
-    itemId
-
-  // Reset form when dialog opens or transaction changes
-  useEffect(() => {
-    if (open) {
-      if (transaction) {
-        setAmount(Math.abs(transaction.amount).toString())
-        setItemId(transaction.itemId)
-        setDescription(transaction.description)
-        setDate(new Date(transaction.date).toISOString().split('T')[0])
-      } else {
-        setAmount('')
-        setItemId('')
-        setDescription('')
-        setDate(
-          localDay(new Date()).startsWith(currentMonth)
-            ? localDay(new Date())
-            : currentMonth + '-01'
-        )
-      }
-    }
-  }, [open, transaction, currentMonth])
-
-  const handleSave = async () => {
-    if (!valid || saving) return
-    setSaving(true)
-    try {
-      await onSave({
-        amount: Number(amount) * (credit ? -1 : 1),
-        itemId,
-        description,
-        date,
-        budgetMonth: currentMonth
-      })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to save the transaction.')
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{transaction ? 'Edit transaction' : 'Add expense'}</DialogTitle>
-          <DialogDescription>
-            Review the details for {formatMonth(parseMonthKey(currentMonth))}.
-          </DialogDescription>
-        </DialogHeader>
-
-        {!transaction && (
-          <div className="space-y-2 rounded-xl bg-primary/5 p-3">
-            <Label htmlFor="quick" className="flex items-center gap-1">
-              <Zap className="size-4 text-primary" />
-              Quick entry
-            </Label>
-            <div className="flex gap-2">
-              <Input
-                id="quick"
-                autoFocus
-                placeholder="Walmart $85.42 yesterday"
-                value={quick}
-                onChange={(e) => setQuick(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    fillQuick()
-                  }
-                }}
-              />
-              <Button variant="secondary" onClick={fillQuick}>
-                Fill details
-              </Button>
-            </div>
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-rose-600">
-            {error}
-          </p>
-        )}
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="amount">Amount</Label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                $
-              </span>
-              <Input
-                id="amount"
-                type="text"
-                inputMode="decimal"
-                placeholder="0.00"
-                className="pl-7"
-                value={amount}
-                onChange={(e) => {
-                  const val = e.target.value
-                  setAmount(val)
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="item">Budget item</Label>
-            <Select value={itemId} onValueChange={setItemId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select an item" />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="description">Description (optional)</Label>
-            <Input
-              id="description"
-              placeholder="What was this expense for?"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="date">Date</Label>
-            <Input id="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-            {date && !date.startsWith(currentMonth) && (
-              <p className="text-xs text-amber-700 [.dark_&]:text-amber-300">
-                This date falls outside the selected budget. Saving assigns it to {currentMonth}.
-              </p>
-            )}
-            {transaction && (
-              <label className="flex gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={credit}
-                  onChange={(e) => setCredit(e.target.checked)}
-                />
-                Credit or refund
-              </label>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button disabled={!valid || saving} onClick={handleSave}>
-            {saving ? 'Saving...' : transaction ? 'Save changes' : 'Add expense'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

@@ -5,7 +5,8 @@
 - Verify card payment review in the packaged preview. Test a single entry, later matching credit, cross-month payment and undo. Current suggestions use descriptions, equal amounts and a seven-day window. Confirmations are manual because imported card labels are optional.
 - Add stable checking and credit account identifiers before direct bank sync. Investigate read-only Capital One linking via Plaid, consent renewal, protected token storage, and reconciliation against CSV and manual entries. Keep offline entry available.
 - Track import batches and transfer links across exports and reimports. Duplicate review now ignores category edits. Check how to reconcile manual purchases without account labels.
-- Try Transactions quick entry, drop or choose CSV, profile reuse, remembered merchant corrections and duplicate selection in the packaged preview. Confirm the amount direction for checking and credit statements, including refunds and lump payments. Test month boundaries and review skipped counts.
+- Verify the shared Add expense dialog from Dashboard, Budget, budget item activity and Transactions, including empty states. Check that merchant suggestions preserve the selected item and that assigning existing transactions stays separate.
+- Try CSV drop or file selection, profile reuse, remembered merchant corrections and duplicate selection in the packaged preview. Confirm the amount direction for checking and credit statements, including refunds and lump payments. Test month boundaries and review skipped counts.
 - Extend CSV review to edit invalid dates and amounts inline. Currently users can acknowledge and skip invalid rows or fix the source file. Add repeatable fixtures for more banks and consider remembering manual entry corrections.
 
 ## Dashboard charts and insights
