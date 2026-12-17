@@ -1,3 +1,4 @@
+import { BankSync } from '@/components/BankSync'
 import { accountLabels } from '../../../shared/types'
 import { AddExpenseButton } from '@/components/AddExpenseButton'
 import { TransactionDialog } from '@/components/TransactionDialog'
@@ -290,6 +291,7 @@ export function TransactionsView({
           <p className="text-muted-foreground">{formatMonth(parseMonthKey(currentMonth))}</p>
         </div>
         <div className="flex gap-2">
+          <BankSync month={currentMonth} onRefresh={onImportRefresh} />
           <Button variant="outline" onClick={() => setImportOpen(true)}>
             <Upload /> Import CSV
           </Button>

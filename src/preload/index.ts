@@ -1,3 +1,4 @@
+import type { BankRequest, BankState } from '../shared/bank'
 import type { ImportChoice } from '../shared/types'
 import type { PaymentDecision } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -25,6 +26,7 @@ import type {
 
 // Budget API for renderer
 const budgetApi = {
+  bank: (req: BankRequest): Promise<BankState> => ipcRenderer.invoke('bank:request', req),
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   updateSettings: (settings: Partial<AppSettings>): Promise<AppSettings> =>

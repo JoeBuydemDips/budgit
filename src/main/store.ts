@@ -1239,6 +1239,7 @@ export function importTransactions(
     amount: number
     description: string
     date: string
+    bankRef?: string
     accountId?: Transaction['accountId']
     card?: string
   }>,
@@ -1281,6 +1282,7 @@ export function importTransactions(
       description: tx.description,
       date: tx.date,
       createdAt: new Date().toISOString(),
+      bankRef: tx.bankRef,
       accountId: tx.accountId,
       card: tx.card
     }

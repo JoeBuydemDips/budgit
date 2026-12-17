@@ -1,0 +1,147 @@
+import { createHash } from 'node:crypto'
+import type { BankRow } from '../shared/bank'
+import type { AccountId, Transaction } from '../shared/types'
+import { duplicateIndex } from '../shared/transactionEntry'
+
+export type Post = <T>(path: string, body: Record<string, unknown>) => Promise<T>
+type Account = { account_id: string; subtype: string }
+type Activity = {
+  account_id: string
+  transaction_id: string
+  amount: number
+  date: string
+  name: string
+  pending: boolean
+  iso_currency_code: string | null
+}
+type Page = {
+  added: Activity[]
+  modified: Activity[]
+  removed: { transaction_id: string }[]
+  has_more: boolean
+  next_cursor: string
+  transactions_update_status?: string
+}
+export class BankError extends Error {}
+
+export async function readMonth(
+  post: Post,
+  access_token: string,
+  month: string,
+  existing: Transaction[],
+  live: boolean
+) {
+  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month)) throw new BankError('Choose a valid budget month.')
+  const { accounts, item } = await post<{ accounts: Account[]; item: { institution_id: string } }>(
+    '/accounts/get',
+    { access_token }
+  )
+  if (live) {
+    const { institution } = await post<{ institution: { name: string } }>(
+      '/institutions/get_by_id',
+      { institution_id: item.institution_id, country_codes: ['US'] }
+    )
+    if (!/^Capital One\b/i.test(institution.name))
+      throw new BankError(
+        'This version supports Capital One only. Disconnect and select Capital One.'
+      )
+  }
+  const sources = new Map<string, AccountId>()
+  for (const [subtype, id] of [
+    ['checking', 'capital-one-checking'],
+    ['credit card', 'capital-one-credit']
+  ] as const) {
+    const matches = accounts.filter((a) => a.subtype === subtype)
+    if (matches.length > 1)
+      throw new BankError('Select only one checking account and one credit card when linking.')
+    if (matches.length) sources.set(matches[0].account_id, id)
+  }
+  if (!sources.size) throw new BankError('Select a checking account or credit card when linking.')
+  // Replay the short history so changing months or cancelling review never loses a page.
+  const activity = new Map<string, Activity>()
+  const removed = new Set<string>()
+  let cursor = ''
+  for (let page = 0; ; page++) {
+    if (page >= 50) throw new BankError('Too many pages to review safely.')
+    const data = await post<Page>('/transactions/sync', {
+      access_token,
+      count: 500,
+      ...(cursor ? { cursor } : {})
+    })
+    if (data.transactions_update_status === 'NOT_READY')
+      throw new BankError('Plaid is preparing transactions. Try again shortly.')
+    for (const tx of [...data.added, ...data.modified]) {
+      activity.set(tx.transaction_id, tx)
+      removed.delete(tx.transaction_id)
+    }
+    for (const tx of data.removed) {
+      activity.delete(tx.transaction_id)
+      removed.add(tx.transaction_id)
+    }
+    if (!data.has_more) break
+    if (!data.next_cursor || data.next_cursor === cursor)
+      throw new BankError('Incomplete bank data. Try again.')
+    cursor = data.next_cursor
+  }
+  const hash = (id: string) => createHash('sha256').update(id).digest('hex')
+  const saved = new Map(existing.filter((t) => t.bankRef).map((t) => [t.bankRef, t]))
+  const seen = duplicateIndex(existing)
+  let pending = 0,
+    changed = 0
+  for (const id of removed) if (saved.get(hash(id))?.budgetMonth === month) changed++
+  const rows: Array<BankRow & { bankRef: string; budgetMonth: string; itemName: string }> = []
+  // Merchant labels often differ between manual, CSV and bank records.
+  const possible = new Set(
+    existing
+      .filter((t) => !t.bankRef)
+      .map((t) =>
+        JSON.stringify([t.date.slice(0, 10), Math.round(t.amount * 100), t.accountId ?? ''])
+      )
+  )
+  for (const [id, tx] of activity) {
+    const accountId = sources.get(tx.account_id)
+    if (!accountId) continue
+    const bankRef = hash(id)
+    const prior = saved.get(bankRef)
+    if (prior) {
+      if (
+        (prior.budgetMonth === month || tx.date.startsWith(month + '-')) &&
+        (prior.amount !== tx.amount || prior.date.slice(0, 10) !== tx.date)
+      )
+        changed++
+      continue
+    }
+    if (!tx.date.startsWith(month + '-')) continue
+    if (tx.pending) {
+      pending++
+      continue
+    }
+    if (
+      !id ||
+      tx.iso_currency_code !== 'USD' ||
+      !Number.isSafeInteger(Math.round(tx.amount * 100)) ||
+      Math.abs(tx.amount * 100 - Math.round(tx.amount * 100)) > 0.00001
+    )
+      throw new BankError('This sync supports USD transactions in whole cents only.')
+    if (!tx.amount) continue
+    const row = {
+      accountId,
+      bankRef,
+      amount: tx.amount,
+      date: tx.date,
+      description: tx.name,
+      budgetMonth: month,
+      itemName: 'Uncategorized'
+    }
+    rows.push({
+      ...row,
+      duplicate:
+        seen.has(row) ||
+        [accountId, ''].some((id) =>
+          possible.has(JSON.stringify([row.date, Math.round(row.amount * 100), id]))
+        )
+    })
+    seen.add(row)
+  }
+  return { rows, accounts: [...sources.values()], pending, changed }
+}

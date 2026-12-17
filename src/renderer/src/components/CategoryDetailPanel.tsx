@@ -179,11 +179,7 @@ export function CategoryDetailPanel({
       <div className="flex-1 overflow-y-auto">
         {/* Quick Add Buttons */}
         <div className="p-4 space-y-2">
-          <AddExpenseButton
-            onRequestExpense={onRequestExpense}
-            itemId={item.id}
-            className="w-full"
-          />
+          <AddExpenseButton onRequestExpense={onRequestExpense} item={item} className="w-full" />
           <Button className="w-full" variant="outline" onClick={() => setShowAddTransactions(true)}>
             <ListPlus className="h-5 w-5" />
             Assign existing transactions

@@ -1,0 +1,82 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier === '../shared/transactionEntry' ? specifier + '.ts' : specifier, context)
+  }
+})
+const { readMonth } = await import('../src/main/plaid.ts')
+hooks.deregister()
+const checking = { account_id: 'a', subtype: 'checking' }
+const card = { account_id: 'b', subtype: 'credit card' }
+const row = {
+  transaction_id: 'one',
+  account_id: 'a',
+  name: 'Capital One payment',
+  date: '2026-01-30',
+  amount: 350,
+  iso_currency_code: 'USD',
+  pending: false
+}
+const page = { added: [row], modified: [], removed: [], has_more: false }
+function fixture(pages = [page], accounts = [checking, card], name = 'Capital One') {
+  return async (path, body) => {
+    if (path === '/accounts/get') return { accounts, item: { institution_id: 'bank' } }
+    if (path === '/institutions/get_by_id') return { institution: { name } }
+    assert.equal(path, '/transactions/sync')
+    return pages[body.cursor ? 1 : 0]
+  }
+}
+// Plain JavaScript test helper.
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+function read(post, existing = []) {
+  return readMonth(post, '', '2026-01', existing, true)
+}
+test('applies all pages before review and excludes pending and other months', async () => {
+  const first = {
+    ...page,
+    has_more: true,
+    next_cursor: 'next',
+    added: [
+      row,
+      { ...row, transaction_id: 'two' },
+      { ...row, transaction_id: 'three', pending: true },
+      { ...row, transaction_id: 'four', date: '2026-02-01' }
+    ]
+  }
+  const last = {
+    ...page,
+    added: [{ ...row, account_id: 'b', transaction_id: 'five', amount: -351 }],
+    modified: [{ ...row, amount: 351 }],
+    removed: [{ transaction_id: 'two' }]
+  }
+  const { rows, pending } = await read(fixture([first, last]))
+  assert.equal(pending, 1)
+  assert.deepEqual(
+    rows.map((t) => [t.accountId, t.amount]),
+    [
+      ['capital-one-checking', 351],
+      ['capital-one-credit', -351]
+    ]
+  )
+})
+test('review flags CSV or manual overlap and never reimports an existing bank ID', async () => {
+  const prior = { date: row.date, amount: 350, description: 'Different wording' }
+  const { rows } = await read(fixture(), [prior])
+  assert.equal(rows[0].duplicate, true)
+  assert.equal((await read(fixture(), rows)).rows.length, 0)
+  const changed = await read(fixture(), [{ ...rows[0], amount: 300 }])
+  assert.equal(changed.changed, 1)
+  assert.equal(changed.rows.length, 0)
+})
+test('rejects ambiguous accounts, non-Capital One live data, incomplete pagination and foreign currency', async () => {
+  await assert.rejects(read(fixture([page], [checking, checking])), /only one/)
+  await assert.rejects(read(fixture([page], [checking], 'Another bank')), /Capital One only/)
+  await assert.rejects(read(fixture([{ ...page, has_more: true }])), /Incomplete/)
+  await assert.rejects(
+    read(fixture([{ ...page, added: [{ ...row, iso_currency_code: 'CAD' }] }])),
+    /USD/
+  )
+})

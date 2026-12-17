@@ -1,3 +1,4 @@
+import { registerBank } from './bank'
 import { app, shell, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -56,6 +57,7 @@ app.whenReady().then(() => {
 
   // Register IPC handlers
   registerIpcHandlers()
+  registerBank()
 
   createWindow()
 

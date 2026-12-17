@@ -1,3 +1,4 @@
+import type { BankRequest, BankState } from '../shared/bank'
 import type { ImportChoice } from '../shared/types'
 import type { PaymentDecision } from '../shared/types'
 import { ElectronAPI } from '@electron-toolkit/preload'
@@ -24,6 +25,7 @@ import type {
 } from '../shared/types'
 
 interface BudgetAPI {
+  bank: (req: BankRequest) => Promise<BankState>
   // Settings
   getSettings: () => Promise<AppSettings>
   updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>

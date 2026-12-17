@@ -100,6 +100,7 @@ export const accountLabels = {
 export type AccountId = keyof typeof accountLabels
 
 export interface Transaction {
+  bankRef?: string
   accountId?: AccountId
   transfer?: { peerId?: string }
   paymentDismissed?: boolean
