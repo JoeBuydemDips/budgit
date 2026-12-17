@@ -7,8 +7,17 @@ export type BankRequest =
   | { action: 'mode'; mode: BankState['mode'] }
   | { action: 'automatic'; enabled: boolean }
   | { action: 'accounts' }
-  | { action: 'preview'; month: string; accounts?: string[] }
-  | { action: 'save'; batch: string; indices: number[]; itemIds: string[] }
+  | { action: 'closeReview'; batch: string }
+  | { action: 'summary'; month: string }
+  | { action: 'preview'; cached?: boolean; refresh?: boolean; month: string; accounts?: string[] }
+  | {
+      action: 'save'
+      batch: string
+      indices: number[]
+      itemIds: string[]
+      matches?: string[]
+      remember?: number[]
+    }
 
 export type BankKind = 'expense' | 'credit' | 'income' | 'refund' | 'payment' | 'transfer'
 export interface BankRow {
@@ -29,6 +38,11 @@ export interface BankState {
   remembered: boolean
   automatic: boolean
   lastSync?: string
+  bankUpdated?: string
+  waiting?: number
+  changed?: number
+  refresh?: 'requested' | 'unavailable' | 'recent'
+  matched?: number
   health: 'idle' | 'ready' | 'attention' | 'renew' | 'choose'
   options?: BankOption[]
   checking: boolean
@@ -39,7 +53,7 @@ export interface BankState {
   preview?: {
     batch: string
     items: { id: string; name: string }[]
-    rows: (BankRow & { suggestion: string })[]
+    rows: (BankRow & { suggestion: string; candidates?: { id: string; description: string }[] })[]
     pending: number
     changed: number
     accounts: AccountId[]

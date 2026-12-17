@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import type { BankRequest, BankState } from '../shared/bank'
 import { encryptedFile, requireKeychain, type BankSettings } from './bankVault'
 import {
+  canMatch,
   ChooseAccounts,
   BankError,
   reviewMonth,
@@ -13,7 +14,7 @@ import {
   type BankCache,
   type Post
 } from './plaid'
-import { suggestItem, displayMerchant } from '../shared/bankReview'
+import { bankKind, suggestItem, displayMerchant } from '../shared/bankReview'
 import { getBudgetCategories, getBudgetDisplayItems } from '../shared/budgetCategories'
 import {
   getBudgetByMonth,
@@ -83,6 +84,7 @@ export function registerBank() {
     config = next
   }
   let review: (ReturnType<typeof reviewMonth> & { batch: string }) | undefined
+  let reviewStarted = 0
   let busy = false
   let checking = false
   let nextCheck = 0
@@ -95,6 +97,7 @@ export function registerBank() {
     remembered: Boolean(config.credentials),
     automatic: config.automatic,
     lastSync: cache?.checkedAt,
+    bankUpdated: cache?.bankUpdated,
     health: config.health,
     checking
   })
@@ -119,17 +122,31 @@ export function registerBank() {
       }
       throw new BankError(
         'Plaid request failed. ' +
-          (/^[A-Z_]{2,70}$/.test(code) ? code : 'Check your connection and credentials.')
+          (/^[A-Z_]{2,70}$/.test(code) ? code : 'Check your connection and credentials.'),
+        code
       )
     }
     return data
   }
   const token = () => safeStorage.decryptString(readFileSync(file))
-  async function sync(selection?: string[] | 'choose'): Promise<void> {
+  async function sync(
+    selection?: string[] | 'choose',
+    manual?: { result?: BankState['refresh'] }
+  ): Promise<void> {
     checking = true
     nextCheck = Date.now() + 60 * 60 * 1000
     try {
-      const next = await syncActivity(post, token(), live, cache, selection)
+      const access_token = token()
+      const next = await syncActivity(post, access_token, live, cache, selection, manual)
+      try {
+        const info = await post<{
+          status?: { transactions?: { last_successful_update?: string } }
+        }>('/item/get', { access_token })
+        const stamp = info.status?.transactions?.last_successful_update
+        if (stamp && Number.isFinite(Date.parse(stamp))) next.bankUpdated = stamp
+      } catch (e) {
+        if (config.health === 'renew') throw e
+      }
       cacheFile.write(next)
       cache = next
       review = undefined
@@ -146,6 +163,15 @@ export function registerBank() {
   async function handle(req: BankRequest): Promise<BankState> {
     load()
     if (req.action === 'status') return state()
+    if (req.action === 'closeReview') {
+      if (review?.batch === req.batch) review = undefined
+      return state()
+    }
+    if (req.action === 'summary') {
+      if (!cache || !credentials || !existsSync(file)) return state()
+      const data = reviewMonth(cache, req.month, getTransactions())
+      return { ...state(), waiting: data.rows.length, changed: data.changed }
+    }
     if (req.action === 'cancel') {
       update({ link: undefined })
       review = undefined
@@ -293,15 +319,20 @@ export function registerBank() {
       await sync('choose')
     } else if (req.action === 'preview' && existsSync(file)) {
       review = undefined
-      await sync(req.accounts)
+      const manual = req.refresh ? ({} as { result?: BankState['refresh'] }) : undefined
+      if (!req.cached || req.accounts || manual || !cache || config.health !== 'ready')
+        await sync(req.accounts, manual)
       if (!cache) throw new BankError('No activity available.')
-      const data = reviewMonth(cache, req.month, getTransactions())
+      const existing = getTransactions()
+      const data = reviewMonth(cache, req.month, existing)
       const items = reviewItems(req.month, live)
       const learned = getLearnedMappings()
       const batch = randomUUID()
       review = { ...data, batch }
+      reviewStarted = Date.now()
       return {
         ...state(),
+        refresh: manual?.result,
         preview: {
           ...data,
           batch,
@@ -309,6 +340,12 @@ export function registerBank() {
           rows: data.rows.map((row) => {
             const { amount, description, accountId, date, duplicate, category, paymentHint } = row
             return {
+              candidates:
+                live && duplicate
+                  ? existing
+                      .filter((t) => canMatch(row, t))
+                      .map(({ id, description }) => ({ id, description }))
+                  : undefined,
               merchant: displayMerchant(row),
               category,
               paymentHint,
@@ -337,22 +374,49 @@ export function registerBank() {
         req.itemIds.some((id) => typeof id !== 'string' || (id && !active.has(id)))
       )
         throw new BankError('Budget items changed. Check the month again.')
+      const matches = req.matches ?? []
+      const remember = new Set(req.remember)
+      const existing = getTransactions()
+      const linked = new Set<string>()
+      const refs = new Set(existing.map((t) => t.bankRef))
+      if (matches.length > review.rows.length) throw new BankError('Review the selection again.')
+      for (const [i, row] of review.rows.entries()) {
+        const id = matches[i]
+        if (refs.has(row.bankRef)) throw new BankError('Activity changed. Review again.')
+        if (id) {
+          const tx = existing.find((t) => t.id === id)
+          if (!row.duplicate || selected.has(i) || linked.has(id) || !tx || !canMatch(row, tx))
+            throw new BankError('Match changed. Review again.')
+          linked.add(id)
+        }
+      }
       const choices = review.rows.flatMap((row, i) =>
-        selected.has(i) ? [{ include: true, itemId: req.itemIds[i], duplicate: row.duplicate }] : []
+        selected.has(i) || matches[i]
+          ? [
+              {
+                matchId: matches[i],
+                remember: remember.has(i) && bankKind(row) === 'expense',
+                include: true,
+                itemId: req.itemIds[i],
+                duplicate: row.duplicate
+              }
+            ]
+          : []
       )
       const rows = review.rows
-        .filter((_, i) => selected.has(i))
+        .filter((_, i) => selected.has(i) || matches[i])
         .map((row) => ({ ...row, merchant: displayMerchant(row) }))
-      if (!rows.length || rows.length !== selected.size)
+      if (!rows.length || rows.length !== selected.size + linked.size)
         throw new BankError('Review the selection again.')
       review = undefined
       const result = importTransactions(rows, undefined, choices)
-      return { ...state(), imported: result.imported }
+      return { ...state(), imported: result.imported, matched: linked.size }
     } else throw new BankError('Reopen bank sync to refresh your connection.')
     return state()
   }
   // A completed check invalidates any older review batch without importing it.
   async function autoCheck(): Promise<void> {
+    if (review && Date.now() - reviewStarted < 30 * 60 * 1000) return
     if (busy || Date.now() < nextCheck || !existsSync(file)) return
     busy = true
     try {
@@ -381,7 +445,7 @@ export function registerBank() {
     const expected = pathToFileURL(join(__dirname, '../renderer/index.html')).href
     if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== expected)
       throw new Error('Bank sync requires the packaged app.')
-    if (req.action === 'status' && busy) return state()
+    if ((req.action === 'status' || req.action === 'summary') && busy) return state()
     if (busy) return { ...state(), error: 'Another sync is in progress.' }
     busy = true
     try {

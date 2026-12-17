@@ -12,7 +12,8 @@ const hooks = registerHooks({
     )
   }
 })
-const { readMonth, syncActivity, reviewMonth } = await import('../src/main/plaid.ts')
+const { readMonth, syncActivity, reviewMonth, BankError, canMatch } =
+  await import('../src/main/plaid.ts')
 const { bankKind, suggestItem, displayMerchant } = await import('../src/shared/bankReview.ts')
 hooks.deregister()
 const checking = { account_id: 'a', subtype: 'checking' }
@@ -221,4 +222,74 @@ test('merchant cleanup, budget suggestions and remembered choices leave the orig
   assert.equal(suggestItem({ ...tx, amount: -5 }, items, []), '')
   assert.equal(suggestItem({ ...tx, paymentHint: true }, items, []), '')
   assert.equal(tx.description, 'Uber 063015 SF**POOL**')
+})
+
+test('manual refresh is separate from ordinary sync and repeated requests reuse recent refresh', async () => {
+  let calls = 0
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  const post = async (path, body) => {
+    if (path === '/transactions/refresh') {
+      calls++
+      return {}
+    }
+    return fixture()(path, body)
+  }
+  const initial = await syncActivity(post, '', true)
+  assert.equal(calls, 0)
+  const first = {},
+    second = {}
+  const refreshed = await syncActivity(post, '', true, initial, undefined, first)
+  await syncActivity(post, '', true, refreshed, undefined, second)
+  assert.equal(first.result, 'requested')
+  assert.equal(second.result, 'recent')
+  assert.equal(calls, 1)
+})
+test('credit-only and unavailable refresh still check posted activity, renewal failures surface', async () => {
+  const credit = {}
+  await syncActivity(fixture([page], [card]), '', true, undefined, undefined, credit)
+  assert.equal(credit.result, 'unavailable')
+  const unsupported = {}
+  // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+  const post = async (path, body) => {
+    if (path === '/transactions/refresh') throw new BankError('unsupported', 'PRODUCT_NOT_ENABLED')
+    return fixture()(path, body)
+  }
+  const data = await syncActivity(post, '', true, undefined, undefined, unsupported)
+  assert.equal(data.activity.length, 1)
+  assert.equal(unsupported.result, 'unavailable')
+  await assert.rejects(
+    syncActivity(
+      async (path, body) => {
+        if (path === '/transactions/refresh') throw new BankError('renew')
+        return fixture()(path, body)
+      },
+      '',
+      true,
+      undefined,
+      undefined,
+      {}
+    ),
+    /renew/
+  )
+})
+test('matching requires the same month, day, amount, direction and compatible account', async () => {
+  const [entry] = (await read(fixture())).rows
+  const tx = { date: entry.date, amount: entry.amount, budgetMonth: entry.budgetMonth }
+  assert(canMatch(entry, tx))
+  assert(canMatch(entry, { ...tx, accountId: entry.accountId }))
+  for (const patch of [
+    { transfer: {} },
+    { bankRef: 'x' },
+    { date: '2026-01-29' },
+    { amount: -entry.amount },
+    { amount: entry.amount + 0.01 },
+    { budgetMonth: '2026-02' },
+    { accountId: 'capital-one-credit' }
+  ])
+    assert(!canMatch(entry, { ...tx, ...patch }))
+  assert.equal(
+    (await read(fixture(), [{ ...tx, description: 'Already entered', bankRef: entry.bankRef }]))
+      .rows.length,
+    0
+  )
 })

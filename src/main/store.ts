@@ -1250,7 +1250,7 @@ export function importTransactions(
     card?: string
   }>,
   targetMonth?: string,
-  choices?: ImportChoice[]
+  choices?: (ImportChoice & { matchId?: string })[]
 ): ImportResult {
   if (choices && choices.length !== transactions.length)
     throw new Error('Review the statement again.')
@@ -1263,6 +1263,7 @@ export function importTransactions(
   let skipped = 0
 
   const newTransactions: Transaction[] = []
+  let matched = false
 
   const learnedMappings = store.get('learnedMappings')
   const seen = duplicateIndex(existingTransactions)
@@ -1270,6 +1271,13 @@ export function importTransactions(
   for (const [index, tx] of transactions.entries()) {
     const choice = choices?.[index]
 
+    if (choice?.matchId && tx.bankRef) {
+      const target = existingTransactions.find((t) => t.id === choice.matchId)
+      if (!target || target.bankRef) throw new Error('Match changed.')
+      target.bankRef = tx.bankRef
+      matched = true
+      continue
+    }
     if ((choice && !choice.include) || (seen.has(tx) && !choice?.duplicate)) {
       skipped++
       continue
@@ -1296,13 +1304,18 @@ export function importTransactions(
     }
 
     if (choice?.remember && choice.itemId && tx.description.trim()) {
-      learnItemMapping(tx.description, itemId, learnedMappings, true)
+      learnItemMapping(
+        tx.bankRef && tx.merchant ? tx.merchant : tx.description,
+        itemId,
+        learnedMappings,
+        true
+      )
     }
     newTransactions.push(newTx)
     imported++
   }
 
-  if (newTransactions.length > 0) {
+  if (matched || newTransactions.length > 0) {
     store.set({ transactions: [...existingTransactions, ...newTransactions], learnedMappings })
 
     // Update budget spent amounts for affected months

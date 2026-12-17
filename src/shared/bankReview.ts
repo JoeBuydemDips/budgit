@@ -44,7 +44,7 @@ export function suggestItem(
 ): string {
   if (bankKind(row) !== 'expense') return ''
   const merchant = displayMerchant(row)
-  for (const name of [row.description, merchant]) {
+  for (const name of [merchant, row.description]) {
     const remembered = getLearnedMappingsForMerchant(name, learned)
     if (remembered && items.some((item) => item.id === remembered.itemId)) return remembered.itemId
   }

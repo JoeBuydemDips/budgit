@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Landmark } from 'lucide-react'
+import { Landmark, RefreshCw } from 'lucide-react'
 import type { BankRequest, BankState } from '../../../shared/bank'
 import { BankReview } from './BankReview'
 import { Button } from '@/components/ui/button'
@@ -12,8 +12,36 @@ import {
 } from '@/components/ui/dialog'
 import { formatMonth, parseMonthKey } from '@/lib/utils'
 
-export function BankSync({ month, onRefresh }: { month: string; onRefresh: () => Promise<void> }) {
+export function BankSync({
+  month,
+  count,
+  onRefresh
+}: {
+  month: string
+  count: number
+  onRefresh: () => Promise<void>
+}) {
   const [open, setOpen] = useState(false)
+  const [summary, setSummary] = useState<BankState>()
+  useEffect(() => {
+    if (open) return
+    let active = true
+    async function read() {
+      try {
+        const data = await window.api.bank({ action: 'summary', month })
+        if (active) setSummary(data)
+      } catch {
+        if (active) setSummary(undefined)
+      }
+    }
+    void read()
+    const timer = setInterval(read, 15000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [month, count, open])
+
   const [state, setState] = useState<BankState>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,19 +75,96 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
     return () => clearTimeout(id)
   }, [open, state])
   const preview = state?.preview
-  const sandbox = state?.mode === 'sandbox'
+  const batch = preview?.batch
+  useEffect(() => {
+    if (!batch) return
+    return () => {
+      void window.api.bank({ action: 'closeReview', batch }).catch(() => undefined)
+    }
+  }, [batch])
+  const sandbox = (state ?? summary)?.mode === 'sandbox'
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={() => {
-          setOpen(true)
-          void run({ action: 'status' })
-        }}
-      >
-        <Landmark />
-        Bank sync
-      </Button>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-xs">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setOpen(true)
+            void run({ action: 'status' })
+          }}
+        >
+          <Landmark />
+          {summary?.connected
+            ? summary.mode === 'sandbox'
+              ? 'Bank sync · Sandbox'
+              : 'Capital One'
+            : 'Bank sync'}
+        </Button>
+        {summary?.connected && (
+          <>
+            <span role="status" className="text-muted-foreground">
+              {!summary.configured
+                ? 'Configure Plaid in Settings'
+                : summary.linking
+                  ? 'Finish connecting'
+                  : summary.checking
+                    ? 'Syncing…'
+                    : summary.health === 'renew'
+                      ? 'Renew access'
+                      : summary.health === 'choose'
+                        ? 'Choose accounts'
+                        : summary.health === 'attention'
+                          ? 'Last sync failed'
+                          : summary.lastSync
+                            ? 'Checked ' +
+                              new Date(summary.lastSync).toLocaleString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: 'numeric',
+                                minute: '2-digit'
+                              })
+                            : 'Ready to sync'}
+              {summary.automatic ? ' · Hourly' : ''}
+            </span>
+            {summary.configured &&
+              !summary.linking &&
+              summary.health !== 'renew' &&
+              summary.health !== 'choose' && (
+                <div className="ml-auto flex items-center gap-2">
+                  {summary.health === 'ready' && (!!summary.waiting || !!summary.changed) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy || summary.checking}
+                      onClick={() => {
+                        setOpen(true)
+                        void run({ action: 'preview', month, cached: true })
+                      }}
+                    >
+                      <span aria-live="polite">
+                        {summary.waiting} to review
+                        {summary.changed ? ' · ' + summary.changed + ' changed' : ''}
+                      </span>
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || summary.checking}
+                    onClick={() => {
+                      setOpen(true)
+                      void run({ action: 'preview', month })
+                    }}
+                  >
+                    <RefreshCw className={summary.checking ? 'animate-spin' : ''} />
+                    Sync now
+                  </Button>
+                </div>
+              )}
+          </>
+        )}
+      </div>
       <Dialog
         open={open}
         onOpenChange={(v) => {
@@ -140,7 +245,7 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {state.lastSync
-                      ? 'Last sync · ' +
+                      ? 'Last checked · ' +
                         new Date(state.lastSync).toLocaleString(undefined, {
                           month: 'short',
                           day: 'numeric',
@@ -151,7 +256,7 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                     {state.automatic ? ' · Hourly' : ''}
                   </p>
                 </div>
-                {!state.options && (
+                {!state.options && !preview && (
                   <Button
                     disabled={busy || state.checking}
                     onClick={() =>
@@ -172,6 +277,21 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                   </Button>
                 )}
               </div>
+              {state.bankUpdated && (
+                <p className="text-xs text-muted-foreground">
+                  Last bank update reported by Plaid ·{' '}
+                  {new Date(state.bankUpdated).toLocaleString()}
+                </p>
+              )}
+              {state.refresh && (
+                <p role="status" className="text-xs">
+                  {state.refresh === 'requested'
+                    ? 'Bank refresh requested. Sync again in a few minutes to check for new activity.'
+                    : state.refresh === 'recent'
+                      ? 'Refresh already requested in the last five minutes. Showing available activity.'
+                      : 'Direct refresh unavailable. Showing the latest activity from Plaid.'}
+                </p>
+              )}
               {state.options ? (
                 <div className="space-y-4">
                   <div>
@@ -235,11 +355,27 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                   run={run}
                 />
               )}
-              {!state.options && (
+              {!state.options && !preview && (
                 <details className="border-t pt-3 text-sm">
                   <summary className="cursor-pointer text-muted-foreground">
                     Manage connection
                   </summary>
+                  {!preview && state.health === 'ready' && (
+                    <div className="mt-3 space-y-2">
+                      <p className="text-xs text-muted-foreground">
+                        Sync now checks available Plaid activity. A direct bank refresh can take a
+                        few minutes and may incur Plaid fees in Live mode.
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || state.checking}
+                        onClick={() => run({ action: 'preview', month, refresh: true })}
+                      >
+                        Request bank refresh
+                      </Button>
+                    </div>
+                  )}
                   <label className="mt-3 flex gap-2">
                     <input
                       type="checkbox"
@@ -293,7 +429,10 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                 </details>
               )}
               {state.imported !== undefined && (
-                <p role="status">{state.imported} imported. Review payments in Transactions.</p>
+                <p role="status">
+                  {state.imported} imported · {state.matched ?? 0} matched. Review payments in
+                  Transactions.
+                </p>
               )}
             </>
           )}

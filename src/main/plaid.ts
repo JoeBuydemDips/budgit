@@ -24,7 +24,13 @@ type Page = {
   next_cursor: string
   transactions_update_status?: string
 }
-export class BankError extends Error {}
+export class BankError extends Error {
+  code?: string
+  constructor(message: string, code?: string) {
+    super(message)
+    this.code = code
+  }
+}
 
 export class ChooseAccounts extends BankError {
   options: BankOption[]
@@ -40,6 +46,8 @@ export interface BankCache {
   removed: string[]
   sources: [string, AccountId][]
   checkedAt: string
+  bankUpdated?: string
+  requestedAt?: number
 }
 
 export async function readMonth(
@@ -57,7 +65,8 @@ export async function syncActivity(
   access_token: string,
   live: boolean,
   previous?: BankCache,
-  selection?: string[] | 'choose'
+  selection?: string[] | 'choose',
+  manual?: { result?: 'requested' | 'unavailable' | 'recent' }
 ): Promise<BankCache> {
   const { accounts, item } = await post<{ accounts: Account[]; item: { institution_id: string } }>(
     '/accounts/get',
@@ -117,6 +126,23 @@ export async function syncActivity(
   )
     throw new ChooseAccounts(options)
   // The old cursor only covers the activity we kept for the earlier selection.
+  let requestedAt = previous?.requestedAt
+  if (manual) {
+    if (![...sources.values()].includes('capital-one-checking')) manual.result = 'unavailable'
+    else if (requestedAt && Date.now() - requestedAt < 300000) manual.result = 'recent'
+    else {
+      try {
+        await post('/transactions/refresh', { access_token })
+        requestedAt = Date.now()
+        manual.result = 'requested'
+      } catch (error) {
+        // Optional refresh can be unavailable for this plan or institution.
+        // Keep authorization and transport failures visible.
+        if (!(error instanceof BankError) || !error.code) throw error
+        manual.result = 'unavailable'
+      }
+    }
+  }
   if (previous && (stale || sources.size !== previous.sources.length)) previous = undefined
   // Stage the entire pagination cycle before replacing the durable snapshot.
   const activity = new Map((previous?.activity ?? []).map((tx) => [tx.transaction_id, tx]))
@@ -168,8 +194,20 @@ export async function syncActivity(
     activity: [...activity.values()].filter((tx) => sources.has(tx.account_id)),
     removed: [...removed],
     sources: [...sources],
+    requestedAt,
     checkedAt: new Date().toISOString()
   }
+}
+
+export function canMatch(row: BankRow & { budgetMonth: string }, tx: Transaction): boolean {
+  return (
+    !tx.bankRef &&
+    !tx.transfer &&
+    tx.budgetMonth === row.budgetMonth &&
+    tx.date.slice(0, 10) === row.date &&
+    Math.round(tx.amount * 100) === Math.round(row.amount * 100) &&
+    (!tx.accountId || tx.accountId === row.accountId)
+  )
 }
 
 export function reviewMonth(cache: BankCache, month: string, existing: Transaction[]) {

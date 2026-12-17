@@ -292,7 +292,6 @@ export function TransactionsView({
           <p className="text-muted-foreground">{formatMonth(parseMonthKey(currentMonth))}</p>
         </div>
         <div className="flex gap-2">
-          <BankSync month={currentMonth} onRefresh={onImportRefresh} />
           <Button variant="outline" onClick={() => setImportOpen(true)}>
             <Upload /> Import CSV
           </Button>
@@ -300,6 +299,7 @@ export function TransactionsView({
         </div>
       </div>
 
+      <BankSync month={currentMonth} count={transactions.length} onRefresh={onImportRefresh} />
       <div
         className="flex items-center justify-between rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground"
         role="status"

@@ -15,6 +15,12 @@ Only after testing, obtain Plaid Transactions and Capital One OAuth access, conf
 
 Budgit encrypts credentials, connection tokens, and cached activity using Electron safeStorage in separate environment-specific files. Never distribute developer credentials with the app. A shared release requires an authenticated backend.
 
+## Sync and review
+
+- On Transactions, **Sync now** checks Plaid and opens a review for the selected month. The review count reads the local snapshot. Click it to review without another network request. The last check and the bank update time reported by Plaid can differ.
+- For an additional request to the bank, open Bank sync or Capital One → Manage connection → Request bank refresh after a successful check. Check plan pricing first. Budgit skips direct refresh for card-only selections and falls back to available activity when unsupported. After a successful request and sync, Budgit suppresses repeat requests for five minutes. Check again with Sync now for delayed updates.
+- In Live review, expand a possible duplicate and select the matching manual or CSV entry. Check its description carefully. Matching requires the same budget month, date, signed cents and compatible account. It attaches the bank reference while keeping the entry and totals intact. A payment transfer still needs separate review. To reuse an expense category, expand the selected expense and tick Remember before importing.
+
 ## Ongoing use
 
 - Enable hourly checks in Transactions → Bank sync → Manage connection to fetch updates while the app is running. The active environment checks on startup if due. The last successful sync time reflects the Plaid fetch, not when the bank last posted a transaction. Background checks never import rows. A completed sync invalidates earlier review batches.

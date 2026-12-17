@@ -45,6 +45,9 @@ export function BankReview({
   const { rows, items } = preview
   const [itemIds, setItems] = useState(() => rows.map((row) => row.suggestion))
   const [selected, setSelected] = useState(() => rows.map((row) => !row.duplicate))
+  const [matches, setMatches] = useState(() => rows.map(() => ''))
+  const [remember, setRemember] = useState(() => rows.map(() => false))
+  const matched = matches.filter(Boolean).length
   const [focused, setFocused] = useState(false)
   const [expanded, setExpanded] = useState<number>()
   const details = rows
@@ -119,7 +122,7 @@ export function BankReview({
                     <input
                       aria-label={'Include ' + name + ' ' + row.date}
                       type="checkbox"
-                      disabled={busy}
+                      disabled={busy || !!matches[i]}
                       checked={selected[i]}
                       onChange={(e) =>
                         setSelected(selected.map((v, j) => (i === j ? e.target.checked : v)))
@@ -150,7 +153,7 @@ export function BankReview({
                       </span>
                       {row.duplicate && (
                         <span className="text-xs text-amber-700 dark:text-amber-300">
-                          Possible duplicate
+                          {matches[i] ? 'Match selected' : 'Possible duplicate'}
                         </span>
                       )}
                     </span>
@@ -167,7 +170,7 @@ export function BankReview({
                         aria-label={'Budget item for ' + name}
                         className="w-full truncate rounded-lg border bg-background px-2 py-1.5 text-xs"
                         value={itemIds[i]}
-                        disabled={busy || !items.length}
+                        disabled={busy || !!matches[i] || !items.length}
                         onChange={(e) =>
                           setItems(itemIds.map((v, j) => (i === j ? e.target.value : v)))
                         }
@@ -199,6 +202,46 @@ export function BankReview({
                 {expanded === i && (
                   <div className="mt-2 space-y-1 rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
                     <p className="break-words">Bank description · {row.description}</p>
+                    {!!row.candidates?.length && !sandbox && (
+                      <label className="block">
+                        Match an existing entry with the same date and amount
+                        <select
+                          className="mt-1 block w-full rounded border bg-background p-2"
+                          disabled={busy}
+                          value={matches[i]}
+                          onChange={(e) => {
+                            setMatches(matches.map((v, j) => (i === j ? e.target.value : v)))
+                            setSelected(selected.map((v, j) => (i === j ? false : v)))
+                          }}
+                        >
+                          <option value="">No match</option>
+                          {row.candidates.map((c) => (
+                            <option
+                              key={c.id}
+                              disabled={matches.includes(c.id) && matches[i] !== c.id}
+                              value={c.id}
+                            >
+                              {c.description || 'Untitled'} · {row.date} ·{' '}
+                              {formatCurrency(Math.abs(row.amount))}
+                            </option>
+                          ))}
+                        </select>
+                        Matching keeps your original entry and budget item.
+                      </label>
+                    )}
+                    {kind === 'expense' && !sandbox && selected[i] && itemIds[i] && (
+                      <label className="flex items-center gap-2">
+                        <input
+                          disabled={busy}
+                          type="checkbox"
+                          checked={remember[i]}
+                          onChange={(e) =>
+                            setRemember(remember.map((v, j) => (i === j ? e.target.checked : v)))
+                          }
+                        />
+                        Remember this budget item for {name}
+                      </label>
+                    )}
                     {row.suggestion && (
                       <p>
                         Suggested budget item ·{' '}
@@ -232,10 +275,21 @@ export function BankReview({
         </p>
         {!sandbox && (
           <Button
-            disabled={busy || !indices.length}
-            onClick={() => run({ action: 'save', batch: preview.batch, indices, itemIds })}
+            disabled={busy || (!indices.length && !matched)}
+            onClick={() =>
+              run({
+                action: 'save',
+                batch: preview.batch,
+                indices,
+                itemIds,
+                matches,
+                remember: indices.filter((i) => remember[i] && itemIds[i])
+              })
+            }
           >
-            Import {indices.length} selected
+            {matched
+              ? 'Match ' + matched + (indices.length ? ' · Import ' + indices.length : '')
+              : 'Import ' + indices.length + ' selected'}
           </Button>
         )}
       </div>
