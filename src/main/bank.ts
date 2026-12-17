@@ -4,41 +4,91 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BankRequest, BankState } from '../shared/bank'
-import { BankError, readMonth, type Post } from './plaid'
+import { encryptedFile, requireKeychain, type BankSettings } from './bankVault'
+import { BankError, reviewMonth, syncActivity, type BankCache, type Post } from './plaid'
 import { getTransactions, importTransactions } from './store'
 
 export function registerBank() {
-  const live =
-    process.env.BUDGIT_PLAID_ENV === 'production' && !app.commandLine.hasSwitch('user-data-dir')
-  const mode = live ? 'production' : 'sandbox'
+  const dir = app.getPath('userData')
+  const sandboxOnly = app.commandLine.hasSwitch('user-data-dir')
+  const modeFile = join(dir, 'plaid-mode')
+  const env = process.env.BUDGIT_PLAID_ENV
+  let live =
+    !sandboxOnly &&
+    (env
+      ? env === 'production'
+      : existsSync(modeFile)
+        ? readFileSync(modeFile, 'utf8') === 'production'
+        : existsSync(join(dir, 'plaid-production.bin')))
+  let mode: BankState['mode'] = live ? 'production' : 'sandbox'
   const client_id = process.env.PLAID_CLIENT_ID
   const secret = live ? process.env.PLAID_PRODUCTION_SECRET : process.env.PLAID_SANDBOX_SECRET
+  let credentials = client_id && secret ? { client_id, secret } : undefined
   // Do not pass private process configuration down to new renderer processes.
   delete process.env.PLAID_SANDBOX_SECRET
   delete process.env.PLAID_PRODUCTION_SECRET
   delete process.env.PLAID_CLIENT_ID
-  const file = join(app.getPath('userData'), 'plaid-' + mode + '.bin')
-  const configured = Boolean(client_id && secret)
-  let link: string | undefined
-  let review: (Awaited<ReturnType<typeof readMonth>> & { batch: string }) | undefined
+  let file = join(app.getPath('userData'), 'plaid-' + mode + '.bin')
+  let settings = encryptedFile<BankSettings>(join(dir, 'plaid-' + mode + '.settings'))
+  let cacheFile = encryptedFile<BankCache>(join(dir, 'plaid-' + mode + '.activity'))
+  let config: BankSettings = { user: randomUUID(), automatic: false, health: 'idle' }
+  let cache: BankCache | undefined
+  let loaded = false
+  function load(): void {
+    if (loaded) return
+    config = settings.read() ?? config
+    credentials ??= config.credentials
+    if (existsSync(file)) {
+      // The cache can be rebuilt from Plaid. Losing it must not trap a working access token.
+      try {
+        cache = cacheFile.read()
+      } catch {
+        cache = undefined
+        config.health = 'attention'
+      }
+    }
+    loaded = true
+  }
+  function update(change: Partial<BankSettings>): void {
+    const next = { ...config, ...change }
+    settings.write(next)
+    config = next
+  }
+  let review: (ReturnType<typeof reviewMonth> & { batch: string }) | undefined
   let busy = false
+  let checking = false
+  let nextCheck = 0
   const state = (): BankState => ({
     mode,
-    configured,
+    sandboxOnly,
+    configured: Boolean(credentials),
     connected: existsSync(file),
-    linking: Boolean(link)
+    linking: Boolean(config.link),
+    remembered: Boolean(config.credentials),
+    automatic: config.automatic,
+    lastSync: cache?.checkedAt,
+    health: config.health,
+    checking
   })
   const post: Post = async (path, body) => {
     const response = await fetch('https://' + mode + '.plaid.com' + path, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id, secret, ...body }),
+      body: JSON.stringify({ ...credentials, ...body }),
       signal: AbortSignal.timeout(30000)
     })
     const data = await response.json()
     if (!response.ok) {
       const code = String(data.error_code || '')
+      if (
+        code === 'ITEM_LOGIN_REQUIRED' ||
+        code === 'ITEM_LOCKED' ||
+        code === 'PENDING_EXPIRATION'
+      ) {
+        update({ health: 'renew' })
+        throw new BankError('Your bank needs you to renew access.')
+      }
       throw new BankError(
         'Plaid request failed. ' +
           (/^[A-Z_]{2,70}$/.test(code) ? code : 'Check your connection and credentials.')
@@ -47,34 +97,107 @@ export function registerBank() {
     return data
   }
   const token = () => safeStorage.decryptString(readFileSync(file))
+  async function sync(): Promise<void> {
+    checking = true
+    nextCheck = Date.now() + 60 * 60 * 1000
+    try {
+      const next = await syncActivity(post, token(), live, cache)
+      cacheFile.write(next)
+      cache = next
+      review = undefined
+      update({ health: 'ready' })
+    } catch (e) {
+      if (config.health !== 'renew') update({ health: 'attention' })
+      throw e
+    } finally {
+      checking = false
+    }
+  }
   async function handle(req: BankRequest): Promise<BankState> {
+    load()
     if (req.action === 'status') return state()
     if (req.action === 'cancel') {
-      link = undefined
+      update({ link: undefined })
       review = undefined
       return state()
     }
-    if (!configured) throw new BankError('Configure your Plaid credentials first.')
-    if (
-      !safeStorage.isEncryptionAvailable() ||
-      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
-    )
-      throw new BankError('Unlock your secure system keychain first.')
-    if (req.action === 'connect' && !existsSync(file) && !link) {
+    if (req.action === 'mode') {
+      if (sandboxOnly || config.link || !['sandbox', 'production'].includes(req.mode))
+        throw new BankError('Cannot switch environments here.')
+      writeFileSync(modeFile, req.mode, { mode: 0o600 })
+      nextCheck = 0
+      mode = req.mode
+      live = mode === 'production'
+      file = join(dir, 'plaid-' + mode + '.bin')
+      settings = encryptedFile<BankSettings>(join(dir, 'plaid-' + mode + '.settings'))
+      cacheFile = encryptedFile<BankCache>(join(dir, 'plaid-' + mode + '.activity'))
+      credentials = undefined
+      cache = undefined
+      review = undefined
+      loaded = false
+      config = { user: randomUUID(), automatic: false, health: 'idle' }
+      load()
+      return state()
+    }
+    if (req.action === 'configure') {
+      if (req.mode !== mode || config.link)
+        throw new BankError(
+          'Check the selected environment and finish any pending connection first.'
+        )
+      const next = { client_id: req.clientId.trim(), secret: req.secret.trim() }
+      if (![next.client_id, next.secret].every((value) => /^\S{8,256}$/.test(value)))
+        throw new BankError('Enter a valid Plaid client ID and secret.')
+      if (existsSync(file)) {
+        const original = credentials
+        credentials = next
+        try {
+          await post('/item/get', { access_token: token() })
+        } finally {
+          credentials = original
+        }
+      }
+      update({ credentials: next })
+      credentials = next
+      return state()
+    }
+    if (req.action === 'forget') {
+      if (config.link) throw new BankError('Finish or cancel linking first.')
+      update({ credentials: undefined, automatic: false })
+      credentials = undefined
+      review = undefined
+      return state()
+    }
+    if (!credentials) throw new BankError('Configure your Plaid credentials first.')
+    requireKeychain()
+    const link = config.link
+    if (req.action === 'automatic' && existsSync(file)) {
+      update({ automatic: req.enabled })
+      if (req.enabled) await sync()
+    } else if (
+      (req.action === 'connect' || req.action === 'renew') &&
+      !link &&
+      existsSync(file) === (req.action === 'renew')
+    ) {
+      const renew = req.action === 'renew'
+      if (!renew) cacheFile.clear()
       const result = await post<{ link_token: string; hosted_link_url: string }>(
         '/link/token/create',
         {
           client_name: 'Budgit',
-          user: { client_user_id: randomUUID() },
-          products: ['transactions'],
+          user: { client_user_id: config.user },
           country_codes: ['US'],
           language: 'en',
           hosted_link: {},
-          transactions: { days_requested: 90 },
-          account_filters: {
-            depository: { account_subtypes: ['checking'] },
-            credit: { account_subtypes: ['credit card'] }
-          }
+          ...(renew
+            ? { access_token: token() }
+            : {
+                products: ['transactions'],
+                transactions: { days_requested: 90 },
+                account_filters: {
+                  depository: { account_subtypes: ['checking'] },
+                  credit: { account_subtypes: ['credit card'] }
+                }
+              })
         }
       )
       const url = new URL(result.hosted_link_url)
@@ -85,19 +208,38 @@ export function registerBank() {
         url.password
       )
         throw new BankError('Unexpected Plaid link.')
+      update({ link: { token: result.link_token, renew } })
       await shell.openExternal(url.href)
-      link = result.link_token
-    } else if (req.action === 'finish' && link && !existsSync(file)) {
+    } else if (req.action === 'finish' && link && existsSync(file) === link.renew) {
       const data = await post<{
-        link_sessions: { results?: { item_add_results?: { public_token: string }[] } }[]
-      }>('/link/token/get', { link_token: link })
+        link_sessions: {
+          finished_at?: string
+          events?: { event_name: string }[]
+          results?: { item_add_results?: { public_token: string }[] }
+        }[]
+      }>('/link/token/get', { link_token: link.token })
+      if (link.renew) {
+        const done = data.link_sessions.some(
+          (session) =>
+            session.finished_at && session.events?.some((e) => e.event_name === 'HANDOFF')
+        )
+        if (!done) throw new BankError('Complete the renewal in the browser, then check again.')
+        const { item } = await post<{ item: { error?: unknown } }>('/item/get', {
+          access_token: token()
+        })
+        if (item.error)
+          throw new BankError('The bank still requires attention. Try renewing again.')
+        update({ link: undefined, health: 'idle' })
+        await sync()
+        return state()
+      }
       const public_token = data.link_sessions.flatMap((s) => s.results?.item_add_results ?? [])[0]
         ?.public_token
       if (!public_token) throw new BankError('Finish the browser step, then check again.')
       const result = await post<{ access_token: string }>('/item/public_token/exchange', {
         public_token
       })
-      link = undefined
+
       try {
         writeFileSync(file, safeStorage.encryptString(result.access_token), {
           mode: 0o600,
@@ -107,13 +249,20 @@ export function registerBank() {
         await post('/item/remove', { access_token: result.access_token })
         throw new BankError('Could not save this connection. Please reconnect.')
       }
+      cache = undefined
+      update({ link: undefined, health: 'idle' })
     } else if (req.action === 'disconnect' && existsSync(file)) {
       review = undefined
       await post('/item/remove', { access_token: token() })
       unlinkSync(file)
+      cache = undefined
+      cacheFile.clear()
+      update({ automatic: false, link: undefined, health: 'idle' })
     } else if (req.action === 'preview' && existsSync(file)) {
       review = undefined
-      const data = await readMonth(post, token(), req.month, getTransactions(), live)
+      await sync()
+      if (!cache) throw new BankError('No activity available.')
+      const data = reviewMonth(cache, req.month, getTransactions())
       const batch = randomUUID()
       review = { ...data, batch }
       return {
@@ -151,11 +300,30 @@ export function registerBank() {
     } else throw new BankError('Reopen bank sync to refresh your connection.')
     return state()
   }
+  // A completed check invalidates any older review batch without importing it.
+  async function autoCheck(): Promise<void> {
+    if (busy || Date.now() < nextCheck || !existsSync(file)) return
+    busy = true
+    try {
+      load()
+      if (!config.automatic || !credentials || config.link || config.health === 'renew') return
+      if (cache && Date.now() - Date.parse(cache.checkedAt) < 60 * 60 * 1000) return
+      await sync()
+    } catch {
+      /* Keep the last complete snapshot and retry on the next interval. */
+    } finally {
+      busy = false
+    }
+  }
+  void autoCheck()
+  const timer = setInterval(() => void autoCheck(), 5 * 60 * 1000)
+  timer.unref()
   ipcMain.handle('bank:request', async (event, req: BankRequest) => {
     const frame = event.senderFrame
     const expected = pathToFileURL(join(__dirname, '../renderer/index.html')).href
     if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== expected)
       throw new Error('Bank sync requires the packaged app.')
+    if (req.action === 'status' && busy) return state()
     if (busy) return { ...state(), error: 'Another sync is in progress.' }
     busy = true
     try {

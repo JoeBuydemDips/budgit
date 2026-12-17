@@ -1,3 +1,4 @@
+import { BankSettingsCard } from '@/components/BankSettingsCard'
 import { useEffect, useState } from 'react'
 import {
   Download,
@@ -270,6 +271,7 @@ export function SettingsView({
         </CardContent>
       </Card>
 
+      <BankSettingsCard />
       {/* Import/Export Data */}
       <Card>
         <CardHeader>

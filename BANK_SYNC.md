@@ -5,14 +5,18 @@ This is a single-user macOS integration for one Capital One connection with up t
 ## Sandbox
 
 1. Create a [Plaid developer account](https://dashboard.plaid.com/signup). Use the [Keys page](https://dashboard.plaid.com/developers/keys) to locate the client ID and Sandbox secret. Keep both private.
-2. Launch the packaged executable from an environment with PLAID_CLIENT_ID and PLAID_SANDBOX_SECRET set privately. The local Plaid Sandbox preview launcher prompts for these with input hidden. No credentials belong in project files, screenshots, chat or version control.
-3. Open Transactions → Bank sync. Confirm Sandbox, then launch Plaid Link. Use simulated credentials and select a checking account and credit card. Return to Budgit, check the connection and check the selected month. If data is still preparing, try again later.
-4. Sandbox permits preview only. Use Disconnect before closing a temporary preview because its local profile is discarded on exit.
+2. Open Settings → Bank sync → Sandbox. Enter the Plaid client ID and Sandbox secret in the masked fields and select Save credentials. The saved values are never sent back to the settings form. Replace credentials to rotate them or remove them to pause sync without revoking the connection.
+3. Open Transactions → Bank sync. Launch Plaid Link using simulated credentials and select one checking account and one credit card. Return to Budgit, check the connection and check the selected month.
+4. The standalone Sandbox preview keeps a separate profile across restarts. Live mode and imports are disabled. Reopen the same app to continue. Old temporary previews do not transfer their settings.
 
 ## Live use
 
-Only after testing, obtain Plaid Transactions and Capital One OAuth access, configure the use case in the Plaid Dashboard and review plan terms. Use a personal packaged installation with BUDGIT_PLAID_ENV set to production, PLAID_CLIENT_ID and PLAID_PRODUCTION_SECRET supplied privately at launch. A custom user-data directory forces Sandbox. Never distribute developer credentials with the app. A distributed version requires an authenticated backend.
+Only after testing, obtain Plaid Transactions and Capital One OAuth access, configure the use case in the Plaid Dashboard and review plan terms. In a personal packaged installation choose Live in Settings and enter the Production credentials. Saving them does not link an account. Open Transactions → Bank sync and choose Capital One in the external browser. Development launch variables remain supported. A custom user-data directory forces Sandbox.
 
-Choose Capital One in the external browser. Budgit stores the access token separately from budgets using Electron safeStorage. Disconnect revokes access and retains imported rows. Disconnect before deleting the profile. If access expires, disconnect and reconnect. No background jobs or webhooks are enabled.
+Budgit encrypts credentials, connection tokens, and cached activity using Electron safeStorage in separate environment-specific files. Never distribute developer credentials with the app. A shared release requires an authenticated backend.
 
-Review the month before importing. Pending entries are excluded. Possible duplicates start unchecked. Previously imported bank IDs are skipped. Compare bank corrections manually as Budgit does not overwrite or delete earlier imports. New entries are uncategorized. Review lump payments separately to avoid counting them as spending twice. Imported activity remains in the ordinary local budget store and is subject to the same backup and privacy settings as manual transactions.
+## Ongoing use
+
+- Enable hourly checks in Transactions → Bank sync to fetch updates while the app is running. The active environment checks on startup if due. The last successful sync time reflects the Plaid fetch, not when the bank last posted a transaction. Background checks never import rows. A completed sync invalidates earlier review batches.
+- Use Renew access to update the existing connection. This uses the existing access token without another public token exchange. Disconnect revokes access and removes cached activity but retains imported transactions and saved developer credentials. Creating a new connection can consume another Trial slot.
+- Review the month before importing. Pending entries are excluded. Possible duplicates start unchecked. Previously imported bank IDs are skipped. Compare bank corrections manually as Budgit does not overwrite or delete earlier imports. New entries are uncategorized. Review lump payments separately to avoid counting them twice. Imported activity remains in the ordinary local budget store with the same backup and privacy settings as manual transactions.

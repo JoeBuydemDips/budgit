@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Landmark } from 'lucide-react'
 import type { BankRequest, BankState } from '../../../shared/bank'
 import { accountLabels } from '../../../shared/types'
@@ -34,6 +34,18 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
       setBusy(false)
     }
   }
+  useEffect(() => {
+    if (!open || !state?.checking) return
+    const id = setTimeout(
+      () =>
+        void window.api
+          .bank({ action: 'status' })
+          .then(setState)
+          .catch(() => setError('Check your connection.')),
+      1500
+    )
+    return () => clearTimeout(id)
+  }, [open, state])
   const preview = state?.preview
   const sandbox = state?.mode === 'sandbox'
   const label = (id: keyof typeof accountLabels) =>
@@ -82,13 +94,12 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                 offline.
               </p>
               <p className="text-muted-foreground">
-                Launch Budgit with PLAID_CLIENT_ID and{' '}
-                {sandbox ? 'PLAID_SANDBOX_SECRET' : 'PLAID_PRODUCTION_SECRET'} configured. Keep keys
-                private.
+                In Settings → Bank sync, save your Plaid client ID and{' '}
+                {sandbox ? 'Sandbox' : 'Production'} secret.
               </p>
             </div>
           )}
-          {state?.configured && !state.connected && (
+          {state?.configured && (!state.connected || state.linking) && (
             <>
               <p className="text-sm">
                 {state.linking
@@ -111,19 +122,60 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
               )}
             </>
           )}
-          {state?.connected && state.configured && (
+          {state?.connected && state.configured && !state.linking && (
             <>
+              <div className="rounded-xl bg-muted p-3 text-sm">
+                <p className="font-medium">
+                  {state.checking
+                    ? 'Checking for activity…'
+                    : state.health === 'renew'
+                      ? 'Renew access to continue'
+                      : state.health === 'attention'
+                        ? 'Last check failed'
+                        : state.health === 'ready'
+                          ? 'Connected'
+                          : 'Connected · Awaiting first check'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {state.lastSync
+                    ? 'Last successful sync · ' + new Date(state.lastSync).toLocaleString()
+                    : 'No completed sync yet'}
+                </p>
+                <label className="mt-3 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={state.automatic}
+                    disabled={busy || state.checking}
+                    onChange={(e) => run({ action: 'automatic', enabled: e.target.checked })}
+                  />
+                  Check hourly while Budgit is open
+                </label>
+              </div>
               <div className="flex flex-wrap gap-2 justify-between">
                 <Button disabled={busy} onClick={() => run({ action: 'preview', month })}>
                   Check {formatMonth(parseMonthKey(month))}
                 </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => setConfirm(!confirm)}>
+                <Button
+                  disabled={busy || state.checking}
+                  variant="outline"
+                  onClick={() => run({ action: 'renew' })}
+                >
+                  Renew access
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={busy || state.checking}
+                  onClick={() => setConfirm(!confirm)}
+                >
                   {confirm ? 'Cancel' : 'Disconnect'}
                 </Button>
               </div>
               {confirm && (
                 <div className="text-sm space-y-2">
-                  <p>Revoke Plaid access? Previously imported transactions will stay in Budgit.</p>
+                  <p>
+                    Revoke Plaid access? Imported rows stay in Budgit. Disconnecting does not
+                    restore a Trial slot. Use Renew access to keep your connection.
+                  </p>
                   <Button
                     variant="destructive"
                     disabled={busy}

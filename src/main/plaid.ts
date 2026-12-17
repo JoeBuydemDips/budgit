@@ -24,6 +24,14 @@ type Page = {
 }
 export class BankError extends Error {}
 
+export interface BankCache {
+  cursor: string
+  activity: Activity[]
+  removed: string[]
+  sources: [string, AccountId][]
+  checkedAt: string
+}
+
 export async function readMonth(
   post: Post,
   access_token: string,
@@ -31,7 +39,15 @@ export async function readMonth(
   existing: Transaction[],
   live: boolean
 ) {
-  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month)) throw new BankError('Choose a valid budget month.')
+  return reviewMonth(await syncActivity(post, access_token, live), month, existing)
+}
+
+export async function syncActivity(
+  post: Post,
+  access_token: string,
+  live: boolean,
+  previous?: BankCache
+): Promise<BankCache> {
   const { accounts, item } = await post<{ accounts: Account[]; item: { institution_id: string } }>(
     '/accounts/get',
     { access_token }
@@ -57,10 +73,10 @@ export async function readMonth(
     if (matches.length) sources.set(matches[0].account_id, id)
   }
   if (!sources.size) throw new BankError('Select a checking account or credit card when linking.')
-  // Replay the short history so changing months or cancelling review never loses a page.
-  const activity = new Map<string, Activity>()
-  const removed = new Set<string>()
-  let cursor = ''
+  // Stage the entire pagination cycle before replacing the durable snapshot.
+  const activity = new Map((previous?.activity ?? []).map((tx) => [tx.transaction_id, tx]))
+  const removed = new Set(previous?.removed)
+  let cursor = previous?.cursor ?? ''
   for (let page = 0; ; page++) {
     if (page >= 50) throw new BankError('Too many pages to review safely.')
     const data = await post<Page>('/transactions/sync', {
@@ -71,18 +87,43 @@ export async function readMonth(
     if (data.transactions_update_status === 'NOT_READY')
       throw new BankError('Plaid is preparing transactions. Try again shortly.')
     for (const tx of [...data.added, ...data.modified]) {
-      activity.set(tx.transaction_id, tx)
+      const { account_id, transaction_id, amount, date, name, pending, iso_currency_code } = tx
+      activity.set(transaction_id, {
+        account_id,
+        transaction_id,
+        amount,
+        date,
+        name,
+        pending,
+        iso_currency_code
+      })
       removed.delete(tx.transaction_id)
     }
     for (const tx of data.removed) {
       activity.delete(tx.transaction_id)
       removed.add(tx.transaction_id)
     }
-    if (!data.has_more) break
+    if (!data.has_more) {
+      cursor = data.next_cursor ?? ''
+      break
+    }
     if (!data.next_cursor || data.next_cursor === cursor)
       throw new BankError('Incomplete bank data. Try again.')
     cursor = data.next_cursor
   }
+  return {
+    cursor,
+    activity: [...activity.values()].filter((tx) => sources.has(tx.account_id)),
+    removed: [...removed],
+    sources: [...sources],
+    checkedAt: new Date().toISOString()
+  }
+}
+
+export function reviewMonth(cache: BankCache, month: string, existing: Transaction[]) {
+  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month)) throw new BankError('Choose a valid budget month.')
+  const sources = new Map(cache.sources)
+  const removed = cache.removed
   const hash = (id: string) => createHash('sha256').update(id).digest('hex')
   const saved = new Map(existing.filter((t) => t.bankRef).map((t) => [t.bankRef, t]))
   const seen = duplicateIndex(existing)
@@ -98,7 +139,8 @@ export async function readMonth(
         JSON.stringify([t.date.slice(0, 10), Math.round(t.amount * 100), t.accountId ?? ''])
       )
   )
-  for (const [id, tx] of activity) {
+  for (const tx of cache.activity) {
+    const id = tx.transaction_id
     const accountId = sources.get(tx.account_id)
     if (!accountId) continue
     const bankRef = hash(id)

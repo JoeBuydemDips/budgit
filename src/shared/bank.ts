@@ -1,7 +1,11 @@
 import type { AccountId } from './types'
 
 export type BankRequest =
-  | { action: 'status' | 'connect' | 'finish' | 'cancel' | 'disconnect' }
+  | { action: 'status' | 'renew' | 'connect' | 'finish' | 'cancel' | 'disconnect' }
+  | { action: 'configure'; mode: BankState['mode']; clientId: string; secret: string }
+  | { action: 'forget' }
+  | { action: 'mode'; mode: BankState['mode'] }
+  | { action: 'automatic'; enabled: boolean }
   | { action: 'preview'; month: string }
   | { action: 'save'; batch: string; indices: number[] }
 
@@ -15,7 +19,13 @@ export interface BankRow {
 
 export interface BankState {
   mode: 'sandbox' | 'production'
+  sandboxOnly: boolean
   configured: boolean
+  remembered: boolean
+  automatic: boolean
+  lastSync?: string
+  health: 'idle' | 'ready' | 'attention' | 'renew'
+  checking: boolean
   connected: boolean
   linking: boolean
   error?: string

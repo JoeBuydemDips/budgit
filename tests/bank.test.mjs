@@ -7,7 +7,7 @@ const hooks = registerHooks({
     return next(specifier === '../shared/transactionEntry' ? specifier + '.ts' : specifier, context)
   }
 })
-const { readMonth } = await import('../src/main/plaid.ts')
+const { readMonth, syncActivity, reviewMonth } = await import('../src/main/plaid.ts')
 hooks.deregister()
 const checking = { account_id: 'a', subtype: 'checking' }
 const card = { account_id: 'b', subtype: 'credit card' }
@@ -79,4 +79,54 @@ test('rejects ambiguous accounts, non-Capital One live data, incomplete paginati
     read(fixture([{ ...page, added: [{ ...row, iso_currency_code: 'CAD' }] }])),
     /USD/
   )
+})
+
+test('incremental sync keeps unreviewed months and commits only complete pages', async () => {
+  const original = await syncActivity(fixture([{ ...page, next_cursor: 'saved' }]), '', true)
+  const first = {
+    ...page,
+    added: [{ ...row, transaction_id: 'feb', date: '2026-02-02' }],
+    has_more: true,
+    next_cursor: 'intermediate'
+  }
+  const last = { ...page, added: [], modified: [{ ...row, amount: 399 }], next_cursor: 'complete' }
+  const calls = []
+  const fetchPage = fixture()
+  const updated = await syncActivity(
+    async (path, body) => {
+      if (path !== '/transactions/sync') return fetchPage(path, body)
+      calls.push(body.cursor)
+      return body.cursor === 'saved' ? first : last
+    },
+    '',
+    true,
+    original
+  )
+  assert.deepEqual(calls, ['saved', 'intermediate'])
+  assert.equal(updated.cursor, 'complete')
+  assert.equal(reviewMonth(updated, '2026-02', []).rows.length, 1)
+  assert.equal(reviewMonth(updated, '2026-01', []).rows[0].amount, 399)
+  await assert.rejects(
+    syncActivity(fixture([first, { ...first, next_cursor: 'saved' }]), '', true, original),
+    /Incomplete/
+  )
+  assert.equal(original.cursor, 'saved')
+  assert.equal(original.activity[0].amount, 350)
+  assert.equal(original.activity.length, 1)
+})
+test('removal from the feed flags a saved row without deleting it', async () => {
+  const original = await syncActivity(fixture([{ ...page, next_cursor: 'saved' }]), '', true)
+  const saved = reviewMonth(original, '2026-01', []).rows
+  const updated = await syncActivity(
+    fixture([
+      page,
+      { ...page, added: [], removed: [{ transaction_id: 'one' }], next_cursor: 'now' }
+    ]),
+    '',
+    true,
+    original
+  )
+  assert.equal(reviewMonth(updated, '2026-01', saved).changed, 1)
+  assert.equal(saved.length, 1)
+  assert.equal(updated.activity.length, 0)
 })
