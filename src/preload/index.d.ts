@@ -1,3 +1,6 @@
+import type { BankRequest, BankState } from '../shared/bank'
+import type { ImportChoice } from '../shared/types'
+import type { PaymentDecision } from '../shared/types'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
   BudgetItem,
@@ -22,6 +25,7 @@ import type {
 } from '../shared/types'
 
 interface BudgetAPI {
+  bank: (req: BankRequest) => Promise<BankState>
   // Settings
   getSettings: () => Promise<AppSettings>
   updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>
@@ -67,6 +71,8 @@ interface BudgetAPI {
   getNextMonth: (month: string) => Promise<string>
 
   // Transactions
+  paymentMatches: (id: string) => Promise<Transaction[]>
+  reviewPayment: (id: string, decision: PaymentDecision, peerId?: string) => Promise<void>
   getTransactions: (month: string) => Promise<Transaction[]>
   addTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<Transaction>
   updateTransaction: (
@@ -148,6 +154,7 @@ interface BudgetAPI {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       defaultItemId?: string
@@ -155,6 +162,7 @@ interface BudgetAPI {
   ) => Promise<{
     transactions: Array<{
       budgetMonth: string
+      duplicate: boolean
       itemName: string
       amount: number
       description: string
@@ -170,9 +178,11 @@ interface BudgetAPI {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string
+      choices?: ImportChoice[]
     }
   ) => Promise<{
     success: boolean

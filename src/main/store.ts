@@ -1,3 +1,7 @@
+import { duplicateIndex } from '../shared/transactionEntry'
+import type { ImportChoice } from '../shared/types'
+import { canPair } from '../shared/cardPayments'
+import type { PaymentDecision } from '../shared/types'
 import Store from 'electron-store'
 import { v4 as uuidv4 } from 'uuid'
 import {
@@ -442,6 +446,7 @@ export function createBudget(month: string, incomeTotal: number, copyFromMonth?:
   if (source) {
     const spentByItem = new Map<string, number>()
     for (const transaction of getTransactionsByMonth(source.month)) {
+      if (transaction.transfer) continue
       const spent = spentByItem.get(transaction.itemId) ?? 0
       spentByItem.set(transaction.itemId, spent + transaction.amount)
     }
@@ -714,8 +719,67 @@ export function getTransactionsByMonth(month: string): Transaction[] {
   return store.get('transactions').filter((t) => t.budgetMonth === month)
 }
 
+export function paymentMatches(id: string): Transaction[] {
+  const rows = getTransactions()
+  const tx = rows.find((row) => row.id === id)
+  if (!tx) return []
+  if (tx.transfer?.peerId) return rows.filter((row) => row.id === tx.transfer?.peerId)
+  return rows.filter((row) => !row.paymentDismissed && canPair(tx, row))
+}
+
+// Recheck both sides at confirmation time. Keep their original dates, items and amounts.
+export function reviewPayment(id: string, decision: PaymentDecision, peerId?: string): void {
+  const rows = getTransactions()
+  const tx = rows.find((row) => row.id === id)
+  if (!tx) throw new Error('Transaction no longer available.')
+  const affected = [tx]
+  if (decision === 'undo') {
+    if (tx.transfer?.peerId) {
+      const peer = rows.find((row) => row.id === tx.transfer?.peerId)
+      if (peer?.transfer?.peerId === id) {
+        delete peer.transfer
+        affected.push(peer)
+      }
+    }
+    delete tx.transfer
+    delete tx.paymentDismissed
+  } else if (decision === 'dismiss' && !tx.transfer) {
+    tx.paymentDismissed = true
+  } else if (decision === 'transfer' && !tx.transfer?.peerId) {
+    if (peerId) {
+      const peer = rows.find((row) => row.id === peerId)
+      if (!peer || peer.paymentDismissed || !canPair(tx, peer))
+        throw new Error('This payment match is no longer available.')
+      peer.transfer = { peerId: id }
+      affected.push(peer)
+    }
+    tx.transfer = peerId ? { peerId } : {}
+    delete tx.paymentDismissed
+  } else throw new Error('Review the transaction again.')
+  const budgets = getBudgets()
+  for (const budget of budgets) {
+    const changed = affected.filter((row) => row.budgetMonth === budget.month)
+    if (!changed.length || decision === 'dismiss') continue
+    for (const allocation of budget.allocations) {
+      if (!changed.some((row) => row.itemId === allocation.itemId)) continue
+      allocation.spent = rows
+        .filter(
+          (row) =>
+            !row.transfer &&
+            row.budgetMonth === budget.month &&
+            row.itemId === allocation.itemId &&
+            row.amount > 0
+        )
+        .reduce((sum, row) => sum + row.amount, 0)
+    }
+  }
+  store.set({ transactions: rows, budgets })
+}
+
 export function addTransaction(transaction: Omit<Transaction, 'id' | 'createdAt'>): Transaction {
   const transactions = store.get('transactions')
+  if (transaction.transfer || transaction.paymentDismissed)
+    throw new Error('Review payments separately.')
   const newTransaction: Transaction = {
     ...transaction,
     id: uuidv4(),
@@ -738,9 +802,29 @@ export function updateTransaction(
   if (index === -1) return null
 
   const oldTransaction = transactions[index]
+  if (oldTransaction.transfer || 'transfer' in updates || 'paymentDismissed' in updates)
+    throw new Error('Undo the transfer before editing.')
   const updated = { ...oldTransaction, ...updates }
+  if (updated.description !== oldTransaction.description) {
+    delete updated.merchant
+    delete updated.paymentHint
+  }
   transactions[index] = updated
-  store.set('transactions', transactions)
+  if (
+    oldTransaction.bankRef &&
+    (updated.amount !== oldTransaction.amount ||
+      updated.date.slice(0, 10) !== oldTransaction.date.slice(0, 10))
+  ) {
+    // Remember the original bank values so the user's own edit isn't reported as a new correction.
+    const bankDecisions = getBankDecisions()
+    bankDecisions[oldTransaction.bankRef] ??= {
+      kind: 'resolved',
+      status: 'posted',
+      date: oldTransaction.date.slice(0, 10),
+      amount: oldTransaction.amount
+    }
+    store.set({ transactions, bankDecisions })
+  } else store.set('transactions', transactions)
 
   // Update spent amounts in affected budgets
   updateBudgetSpent(oldTransaction.budgetMonth)
@@ -751,13 +835,31 @@ export function updateTransaction(
   return updated
 }
 
+export function getBankDecisions(): import('../shared/bank').BankDecisions {
+  return store.get('bankDecisions') ?? {}
+}
+export function saveBankDecisions(decisions: import('../shared/bank').BankDecisions): void {
+  store.set('bankDecisions', decisions)
+}
+
 export function deleteTransaction(id: string): boolean {
   const transactions = store.get('transactions')
   const transaction = transactions.find((t) => t.id === id)
   if (!transaction) return false
 
+  if (transaction.transfer) throw new Error('Undo the transfer before deleting.')
   const filtered = transactions.filter((t) => t.id !== id)
-  store.set('transactions', filtered)
+  if (transaction.bankRef) {
+    const decisions = getBankDecisions()
+    const prior = decisions[transaction.bankRef]
+    decisions[transaction.bankRef] = {
+      kind: 'ignored',
+      status: prior?.status ?? 'posted',
+      date: prior?.date ?? transaction.date.slice(0, 10),
+      amount: prior?.amount ?? transaction.amount
+    }
+    store.set({ transactions: filtered, bankDecisions: decisions })
+  } else store.set('transactions', filtered)
 
   // Update spent amount in budget
   updateBudgetSpent(transaction.budgetMonth)
@@ -772,6 +874,7 @@ export function unassignTransaction(id: string): Transaction | null {
   if (index === -1) return null
 
   const oldTransaction = transactions[index]
+  if (oldTransaction.transfer) throw new Error('Undo the transfer first.')
   const uncategorizedItemId = getOrCreateUncategorizedItem()
 
   const updated: Transaction = {
@@ -795,7 +898,7 @@ function updateBudgetSpent(month: string): void {
   const index = budgets.findIndex((b) => b.month === month)
   if (index === -1) return
 
-  const monthTransactions = transactions.filter((t) => t.budgetMonth === month)
+  const monthTransactions = transactions.filter((t) => !t.transfer && t.budgetMonth === month)
   const budget = budgets[index]
 
   // Calculate spent for existing allocations
@@ -854,7 +957,7 @@ export function getBudgetWithSpent(month: string): BudgetWithComputed | null {
   const totals = transactions.reduce(
     (acc, t) => {
       // Only count positive amounts as spending (negative amounts are income/credits)
-      if (t.amount > 0) {
+      if (!t.transfer && t.amount > 0) {
         spentByItem[t.itemId] = (spentByItem[t.itemId] || 0) + t.amount
         acc.totalSpentAll += t.amount
 
@@ -904,7 +1007,9 @@ export function getBudgetsWithSpent(): Budget[] {
   const transactions = store.get('transactions')
 
   return budgets.map((budget) => {
-    const monthTransactions = transactions.filter((t) => t.budgetMonth === budget.month)
+    const monthTransactions = transactions.filter(
+      (t) => !t.transfer && t.budgetMonth === budget.month
+    )
     const spentByItem: Record<string, number> = {}
     monthTransactions.forEach((t) => {
       spentByItem[t.itemId] = (spentByItem[t.itemId] || 0) + t.amount
@@ -1169,10 +1274,18 @@ export function importTransactions(
     amount: number
     description: string
     date: string
+    bankRef?: string
+    merchant?: string
+    paymentHint?: boolean
+    accountId?: Transaction['accountId']
     card?: string
   }>,
-  targetMonth?: string
+  targetMonth?: string,
+  choices?: (ImportChoice & { matchId?: string })[],
+  paymentRefs: [string, string][] = []
 ): ImportResult {
+  if (choices && choices.length !== transactions.length)
+    throw new Error('Review the statement again.')
   const items = store.get('items')
   const uncategorizedItemId = getOrCreateUncategorizedItem()
   const existingTransactions = store.get('transactions')
@@ -1182,64 +1295,31 @@ export function importTransactions(
   let skipped = 0
 
   const newTransactions: Transaction[] = []
+  let matched = false
 
-  for (const tx of transactions) {
-    // Find matching item with improved matching
-    let itemId = findMatchingItem(tx.itemName, items)
+  const learnedMappings = store.get('learnedMappings')
+  const seen = duplicateIndex(existingTransactions)
+  const itemIds = new Set(items.map((item) => item.id))
+  for (const [index, tx] of transactions.entries()) {
+    const choice = choices?.[index]
 
-    // For income transactions (positive amounts), prioritize income items
-    if (!itemId && tx.amount > 0) {
-      // This is an income transaction - try to match against income items
-      const incomeItems = items.filter(
-        (itm) =>
-          itm.name.toLowerCase().includes('income') ||
-          itm.name.toLowerCase().includes('salary') ||
-          itm.name.toLowerCase().includes('payroll') ||
-          itm.name.toLowerCase().includes('freelance') ||
-          itm.name.toLowerCase().includes('dividend') ||
-          itm.name.toLowerCase().includes('interest') ||
-          itm.name.toLowerCase().includes('investment')
-      )
-
-      // Try fuzzy matching against income items
-      for (const incomeItem of incomeItems) {
-        const normalizedDesc = tx.description.toLowerCase()
-        const normalizedItemName = incomeItem.name.toLowerCase()
-
-        if (
-          normalizedDesc.includes(normalizedItemName) ||
-          normalizedItemName.includes(normalizedDesc) ||
-          // Check for common income keywords in description
-          (normalizedDesc.includes('deposit') && normalizedItemName.includes('salary')) ||
-          (normalizedDesc.includes('payroll') && normalizedItemName.includes('salary')) ||
-          (normalizedDesc.includes('direct deposit') && normalizedItemName.includes('salary'))
-        ) {
-          itemId = incomeItem.id
-          break
-        }
-      }
+    if (choice?.matchId && tx.bankRef) {
+      const target = existingTransactions.find((t) => t.id === choice.matchId)
+      if (!target || target.bankRef) throw new Error('Match changed.')
+      target.bankRef = tx.bankRef
+      matched = true
+      continue
     }
-
-    if (!itemId) {
-      // Assign to Uncategorized item for manual assignment
-      itemId = uncategorizedItemId
-    }
-
-    // Check for duplicate (same date, item, amount, description, card)
-    const isDuplicate = existingTransactions.some(
-      (existing) =>
-        existing.date === tx.date &&
-        existing.itemId === itemId &&
-        existing.amount === tx.amount &&
-        existing.description === tx.description &&
-        existing.card === tx.card
-    )
-
-    if (isDuplicate) {
+    if ((choice && !choice.include) || (seen.has(tx) && !choice?.duplicate)) {
       skipped++
       continue
     }
-
+    const itemId = choice
+      ? choice.itemId || uncategorizedItemId
+      : (findMatchingItem(tx.itemName, items) ?? uncategorizedItemId)
+    if (!itemIds.has(itemId) && itemId !== uncategorizedItemId)
+      throw new Error('Budget items changed. Review the statement again.')
+    seen.add(tx)
     const newTx: Transaction = {
       id: uuidv4(),
       budgetMonth: targetMonth || tx.budgetMonth,
@@ -1248,15 +1328,45 @@ export function importTransactions(
       description: tx.description,
       date: tx.date,
       createdAt: new Date().toISOString(),
+      bankRef: tx.bankRef,
+      merchant: tx.merchant,
+      paymentHint: tx.paymentHint,
+      accountId: tx.accountId,
       card: tx.card
     }
 
+    if (choice?.remember && choice.itemId && tx.description.trim()) {
+      learnItemMapping(
+        tx.bankRef && tx.merchant ? tx.merchant : tx.description,
+        itemId,
+        learnedMappings,
+        true
+      )
+    }
     newTransactions.push(newTx)
     imported++
   }
 
-  if (newTransactions.length > 0) {
-    store.set('transactions', [...existingTransactions, ...newTransactions])
+  // Link only newly imported rows. If either was skipped, abort before committing either side.
+  for (const [outRef, inRef] of paymentRefs) {
+    const out = newTransactions.find((t) => t.bankRef === outRef)
+    const incoming = newTransactions.find((t) => t.bankRef === inRef)
+    if (!out || !incoming || !canPair(out, incoming))
+      throw new Error('Review both sides of the payment again.')
+    out.transfer = { peerId: incoming.id }
+    incoming.transfer = { peerId: out.id }
+  }
+  if (matched || newTransactions.length > 0) {
+    const bankDecisions = getBankDecisions()
+    for (const tx of [...existingTransactions, ...newTransactions]) {
+      if (tx.bankRef && bankDecisions[tx.bankRef]?.kind === 'ignored')
+        delete bankDecisions[tx.bankRef]
+    }
+    store.set({
+      transactions: [...existingTransactions, ...newTransactions],
+      learnedMappings,
+      bankDecisions
+    })
 
     // Update budget spent amounts for affected months
     const affectedMonths = new Set(newTransactions.map((tx) => tx.budgetMonth))
@@ -1280,7 +1390,7 @@ function updateBudgetSpentForMonth(month: string): void {
   const index = budgets.findIndex((b) => b.month === month)
   if (index === -1) return
 
-  const monthTransactions = transactions.filter((t) => t.budgetMonth === month)
+  const monthTransactions = transactions.filter((t) => !t.transfer && t.budgetMonth === month)
   const budget = budgets[index]
 
   const updatedAllocations = budget.allocations.map((allocation) => {

@@ -2,10 +2,13 @@
 
 ## Transactions — next priority
 
-- Put quick entry and CSV upload together on Transactions. Reuse the existing Settings importer and saved profiles. Support choosing a file or dropping it onto the page.
-- Suggest the budget item from previous merchant choices, remember corrections, and make uncertain matches easy to review. Keep manual entry short and keyboard friendly.
-- Preview dates, budget months, amounts, and categories before saving. Flag possible duplicates, credits, and invalid rows. Let users correct or skip rows and show the final imported and skipped counts.
-- Test with synthetic statements from multiple banks, including repeated uploads and files spanning months. Confirm existing transactions stay intact.
+- Check Transactions → Bank sync → Try a sample card payment in the packaged Sandbox preview ($700 to $350). Unique same-month pairs can now be confirmed during import. Test a single entry, later matching credit, cross-month payment and undo. Test the optional Capital One checking and credit card sources in manual entry and saved CSV profiles. Known accounts constrain payment direction. Unlabeled entries still require review by amount and date. Confirm transfers manually.
+- Verify Settings → Bank sync on macOS with a Sandbox connection. Test relaunch without Terminal, renewal, replacing and removing keys, hourly checks and disconnect. New standalone Sandbox preview has a persistent profile separate from installed budgets. Older temporary profiles are not migrated. No live Capital One testing yet. Before distribution move developer secrets to an authenticated backend.
+- Verify Ignore, Restore and Keep my entry across restarts. Check a later bank correction and a removed transaction. Future improvements include handling replaced bank IDs, simultaneous use of multiple accounts of each type and consent expiry reminders. Incremental activity and cursor now persist together. Automatic checks run only when enabled while Budgit is open. Confirm imports manually. Sandbox account selection was confirmed. Verify a SparkFun category selection after Sync now and relaunch on desktop. Review dropdowns now save per transaction in Sandbox and Live. Verify Sync now, cached counts and optional direct refresh on desktop. With live access, verify explicit duplicate matching and opt-in merchant learning, then check one lump payment across both accounts. Consider tools for applying refunds to the correct category.
+- Preserve local account IDs, import batches and transfer links across exports and reimports. Duplicate review now ignores category edits. Check how to reconcile manual purchases without account labels.
+- Verify one primary Add expense action per page in the packaged preview, including empty states. Budget item activity keeps a secondary shortcut naming the item. Check that merchant suggestions preserve the selected item and that assigning existing transactions stays separate.
+- Try CSV drop or file selection, profile reuse, remembered merchant corrections and duplicate selection in the packaged preview. Confirm the amount direction for checking and credit statements, including refunds and lump payments. Test month boundaries and review skipped counts.
+- Extend CSV review to edit invalid dates and amounts inline. Currently users can acknowledge and skip invalid rows or fix the source file. Add repeatable fixtures for more banks and consider remembering manual entry corrections.
 
 ## Dashboard charts and insights
 

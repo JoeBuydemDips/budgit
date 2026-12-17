@@ -1,3 +1,5 @@
+import './preview'
+import { registerBank } from './bank'
 import { app, shell, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -44,6 +46,20 @@ function createWindow(): void {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  // Only one process may create a Plaid connection or advance this profile's cursor.
+  if (!app.requestSingleInstanceLock()) {
+    app.quit()
+    return
+  }
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) createWindow()
+    else {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    }
+  })
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.budgit')
 
@@ -56,6 +72,7 @@ app.whenReady().then(() => {
 
   // Register IPC handlers
   registerIpcHandlers()
+  registerBank()
 
   createWindow()
 

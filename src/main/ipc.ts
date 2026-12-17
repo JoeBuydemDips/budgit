@@ -1,3 +1,6 @@
+import { duplicateIndex } from '../shared/transactionEntry'
+import type { ImportChoice } from '../shared/types'
+import type { PaymentDecision } from '../shared/types'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import { writeFile, readFile } from 'fs/promises'
 import Anthropic from '@anthropic-ai/sdk'
@@ -23,6 +26,8 @@ import {
   getBudgets,
   getBudgetsByMonths,
   getBudgetsWithSpent,
+  paymentMatches,
+  reviewPayment,
   getTransactionsByMonth,
   getTransactions,
   getTransactionsByDateRange,
@@ -201,6 +206,12 @@ export function registerIpcHandlers(): void {
   })
 
   // ============== Transactions ==============
+  ipcMain.handle('transactions:matches', (_, id: string) => paymentMatches(id))
+  ipcMain.handle(
+    'transactions:review',
+    (_, id: string, decision: PaymentDecision, peerId?: string) =>
+      reviewPayment(id, decision, peerId)
+  )
   ipcMain.handle('transactions:list', (_, month: string) => {
     return getTransactionsByMonth(month)
   })
@@ -447,6 +458,7 @@ export function registerIpcHandlers(): void {
       options?: {
         dateFormat?: DateFormatPreset
         amountSignMode?: AmountSignMode
+        accountId?: CsvImportProfile['accountId']
         paymentHandling?: PaymentRowHandling
         paymentKeywords?: string[]
         defaultItemId?: string
@@ -459,7 +471,13 @@ export function registerIpcHandlers(): void {
       try {
         const items = getItems()
         const result = parseTransactionsWithMapping(csvContent, items, mapping, options)
-        return result
+        const seen = duplicateIndex(getTransactions())
+        const transactions = result.transactions.map((tx) => {
+          const duplicate = seen.has(tx)
+          seen.add(tx)
+          return { ...tx, duplicate }
+        })
+        return { ...result, transactions }
       } catch (error) {
         return {
           transactions: [],
@@ -480,16 +498,18 @@ export function registerIpcHandlers(): void {
       options?: {
         dateFormat?: DateFormatPreset
         amountSignMode?: AmountSignMode
+        accountId?: CsvImportProfile['accountId']
         paymentHandling?: PaymentRowHandling
         paymentKeywords?: string[]
         targetMonth?: string
+        choices?: ImportChoice[]
       }
     ): Promise<ImportResult & { skippedPayments?: number }> => {
       try {
         const items = getItems()
         const parsed = parseTransactionsWithMapping(csvContent, items, mapping, options)
 
-        if (parsed.errors.length > 0) {
+        if (parsed.errors.length > 0 && (!options?.choices || !parsed.transactions.length)) {
           return {
             success: false,
             imported: 0,
@@ -499,7 +519,11 @@ export function registerIpcHandlers(): void {
           }
         }
 
-        const result = importTransactions(parsed.transactions, options?.targetMonth)
+        const result = importTransactions(
+          parsed.transactions,
+          options?.targetMonth,
+          options?.choices
+        )
         return { ...result, skippedPayments: parsed.skippedPayments }
       } catch (error) {
         return { success: false, imported: 0, skipped: 0, errors: [String(error)] }
@@ -679,7 +703,7 @@ export function registerIpcHandlers(): void {
         // Build context from budget data
         const items = getItems()
         const allBudgets = getBudgetsWithSpent()
-        const allTransactions = getTransactions()
+        const allTransactions = getTransactions().filter((tx) => !tx.transfer)
 
         // Filter by context months
         let filteredBudgets = allBudgets

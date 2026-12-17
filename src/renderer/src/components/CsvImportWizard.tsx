@@ -1,3 +1,12 @@
+import { AccountSelect } from './AccountSelect'
+import { accountLabels } from '../../../shared/types'
+import { getBudgetDisplayItems, getBudgetCategories } from '../../../shared/budgetCategories'
+import {
+  inferItemFromDescription,
+  getLearnedMappingsForMerchant
+} from '../../../shared/categoryInference'
+import { formatCurrency } from '@/lib/utils'
+import type { ImportChoice, BudgetItem } from '../../../shared/types'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,6 +48,7 @@ import type {
 } from '../../../shared/types'
 
 interface CsvImportWizardProps {
+  droppedFile?: File
   open: boolean
   onOpenChange: (open: boolean) => void
   budgets: Budget[]
@@ -65,6 +75,7 @@ function parseMonthKey(key: string): Date {
 }
 
 export function CsvImportWizard({
+  droppedFile,
   open,
   onOpenChange,
   budgets,
@@ -91,18 +102,20 @@ export function CsvImportWizard({
   // Configuration state
   const [dateFormat, setDateFormat] = useState<DateFormatPreset>('auto')
   const [amountSignMode, setAmountSignMode] = useState<AmountSignMode>('standard')
-  const [paymentHandling, setPaymentHandling] = useState<PaymentRowHandling>('skip')
+  const [paymentHandling, setPaymentHandling] = useState<PaymentRowHandling>('include')
   const [paymentKeywords, setPaymentKeywords] = useState<string[]>([
     'PAYMENT',
     'MOBILE PYMT',
     'PYMT',
     'CREDIT'
   ])
+  const [accountId, setAccountId] = useState<CsvImportProfile['accountId']>()
   const [targetMonth, setTargetMonth] = useState<string>('csv')
 
   // Preview state
   const [previewTransactions, setPreviewTransactions] = useState<
     Array<{
+      duplicate: boolean
       budgetMonth: string
       itemName: string
       amount: number
@@ -111,6 +124,11 @@ export function CsvImportWizard({
       card?: string
     }>
   >([])
+  const [choices, setChoices] = useState<ImportChoice[]>([])
+  const [optionsByMonth, setOptionsByMonth] = useState<Record<string, BudgetItem[]>>({})
+  const [page, setPage] = useState(0)
+  const [acceptErrors, setAcceptErrors] = useState(false)
+  const included = choices.filter((choice) => choice.include).length
   const [parseErrors, setParseErrors] = useState<{ row: number; message: string }[]>([])
   const [skippedPayments, setSkippedPayments] = useState(0)
 
@@ -141,13 +159,14 @@ export function CsvImportWizard({
     if (!open) {
       setStep('select-file')
       setCsvContent('')
+      setAccountId(undefined)
       setFileName('')
       setHeaders([])
       setPreviewRows([])
       setMapping({ date: '', description: '' })
       setDateFormat('auto')
       setAmountSignMode('standard')
-      setPaymentHandling('skip')
+      setPaymentHandling('include')
       setTargetMonth('csv')
       setPreviewTransactions([])
       setParseErrors([])
@@ -160,12 +179,22 @@ export function CsvImportWizard({
   }, [open])
 
   // Handle file selection
-  const handleSelectFile = async () => {
+  const handleSelectFile = useCallback(async (file?: File) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      const result = await window.api.selectCsvFile()
+      if (file && !file.name.toLowerCase().endsWith('.csv'))
+        throw new Error('Choose a CSV statement.')
+      const result = file
+        ? {
+            success: true,
+            content: await file.text(),
+            fileName: file.name,
+            canceled: false,
+            error: undefined
+          }
+        : await window.api.selectCsvFile()
 
       if (result.canceled) {
         setIsLoading(false)
@@ -179,6 +208,8 @@ export function CsvImportWizard({
       }
 
       setCsvContent(result.content)
+      setAccountId(undefined)
+      setSelectedProfileId('')
       setFileName(result.fileName || 'unknown.csv')
 
       // Extract headers
@@ -204,10 +235,13 @@ export function CsvImportWizard({
         transactionType: detected.transactionType
       })
 
-      // Check if we have a transaction type column (suggests debit card format)
-      if (detected.transactionType) {
-        setAmountSignMode('absolute-with-type')
-      }
+      const typeIndex = extractedHeaders.indexOf(detected.transactionType ?? '')
+      const directional =
+        typeIndex >= 0 &&
+        rows.some((row) =>
+          /^(debit|credit|deposit|withdrawal|dr|cr|purchase)$/i.test(row[typeIndex]?.trim())
+        )
+      setAmountSignMode(directional ? 'absolute-with-type' : 'standard')
 
       setStep('map-columns')
     } catch (err) {
@@ -215,23 +249,25 @@ export function CsvImportWizard({
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [])
+  useEffect(() => {
+    if (open && droppedFile) void handleSelectFile(droppedFile)
+  }, [open, droppedFile, handleSelectFile])
 
   // Apply saved profile
-  const applyProfile = useCallback(
-    (profile: CsvImportProfile) => {
-      setMapping(profile.mapping)
-      setDateFormat(profile.dateFormat)
-      setAmountSignMode(profile.amountSignMode)
-      setPaymentHandling(profile.paymentHandling)
-      setPaymentKeywords(profile.paymentKeywords)
-    },
-    []
-  )
+  const applyProfile = useCallback((profile: CsvImportProfile) => {
+    setAccountId(profile.accountId)
+    setMapping(profile.mapping)
+    setDateFormat(profile.dateFormat)
+    setAmountSignMode(profile.amountSignMode)
+    setPaymentHandling(profile.paymentHandling)
+    setPaymentKeywords(profile.paymentKeywords)
+  }, [])
 
   // Handle profile selection
   const handleProfileSelect = async (profileId: string) => {
     setSelectedProfileId(profileId)
+    setAccountId(undefined)
     if (profileId && profileId !== 'none') {
       const profile = profiles.find((p) => p.id === profileId)
       if (profile) {
@@ -250,6 +286,7 @@ export function CsvImportWizard({
         mapping,
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords
       })
@@ -292,11 +329,52 @@ export function CsvImportWizard({
       const result = await window.api.parseWithMapping(csvContent, mapping, {
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords
       })
 
-      setPreviewTransactions(result.transactions)
+      const [items, learned] = await Promise.all([
+        window.api.getItems(),
+        window.api.getLearnedMappings()
+      ])
+      const byMonth: Record<string, BudgetItem[]> = {}
+      for (const b of budgets) {
+        const active = new Set(
+          getBudgetCategories(b, items)
+            .filter((g) => !g.archived)
+            .flatMap((g) => g.itemIds)
+        )
+        byMonth[b.month] = getBudgetDisplayItems(b, items).filter(
+          (i) => active.has(i.id) && i.name !== 'Uncategorized'
+        )
+      }
+      const rows = result.transactions.map((tx) => ({
+        ...tx,
+        budgetMonth: targetMonth === 'csv' ? tx.budgetMonth : targetMonth
+      }))
+      setOptionsByMonth(byMonth)
+      setChoices(
+        rows.map((tx) => {
+          const options = byMonth[tx.budgetMonth] ?? []
+          const exact = options.find((i) => i.name.toLowerCase() === tx.itemName.toLowerCase())
+          const remembered = getLearnedMappingsForMerchant(tx.description, learned)
+          const inferred = inferItemFromDescription(tx.description, options, learned)
+          return {
+            include: !tx.duplicate,
+            duplicate: tx.duplicate,
+            itemId:
+              (remembered?.itemId === inferred ? inferred : undefined) ??
+              (mapping.category ? exact?.id : undefined) ??
+              inferred ??
+              exact?.id ??
+              ''
+          }
+        })
+      )
+      setPage(0)
+      setAcceptErrors(false)
+      setPreviewTransactions(rows)
       setParseErrors(result.errors.map((e) => ({ row: e.row, message: e.message })))
       setSkippedPayments(result.skippedPayments)
       setStep('preview')
@@ -316,15 +394,17 @@ export function CsvImportWizard({
       const result = await window.api.importWithMapping(csvContent, mapping, {
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords,
+        choices,
         targetMonth: targetMonth !== 'csv' ? targetMonth : undefined
       })
 
       onImportComplete({
         success: result.success,
         imported: result.imported,
-        skipped: result.skipped,
+        skipped: result.skipped + parseErrors.length,
         skippedPayments: result.skippedPayments,
         errors: result.errors
       })
@@ -391,12 +471,21 @@ export function CsvImportWizard({
   // Render file selection step
   const renderSelectFile = () => (
     <div className="space-y-4">
-      <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-lg">
+      <div
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault()
+          if (event.dataTransfer.files.length === 1)
+            void handleSelectFile(event.dataTransfer.files[0])
+          else setError('Drop one CSV at a time.')
+        }}
+        className="flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl bg-primary/5"
+      >
         <FileSpreadsheet className="h-12 w-12 text-muted-foreground mb-4" />
         <p className="text-sm text-muted-foreground mb-4">
-          Select a CSV file to import transactions
+          Drop a CSV statement here or choose a file
         </p>
-        <Button onClick={handleSelectFile} disabled={isLoading}>
+        <Button onClick={() => void handleSelectFile()} disabled={isLoading}>
           <Upload className="h-4 w-4 mr-2" />
           {isLoading ? 'Loading...' : 'Select CSV File'}
         </Button>
@@ -618,7 +707,9 @@ export function CsvImportWizard({
                 <SelectValue placeholder="(optional)" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">No item column (auto-infer from description)</SelectItem>
+                <SelectItem value="__none__">
+                  No item column (auto-infer from description)
+                </SelectItem>
                 {headers.map((h) => (
                   <SelectItem key={h} value={h}>
                     {h}
@@ -633,7 +724,10 @@ export function CsvImportWizard({
 
           <div className="space-y-1">
             <Label>Card/Account Column</Label>
-            <Select value={mapping.card || '__none__'} onValueChange={(v) => updateMapping('card', v)}>
+            <Select
+              value={mapping.card || '__none__'}
+              onValueChange={(v) => updateMapping('card', v)}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="(optional)" />
               </SelectTrigger>
@@ -678,13 +772,11 @@ export function CsvImportWizard({
   // Render configuration step
   const renderConfigure = () => (
     <div className="space-y-6">
+      <AccountSelect value={accountId} onChange={setAccountId} statement />
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label>Date Format</Label>
-          <Select
-            value={dateFormat}
-            onValueChange={(v) => setDateFormat(v as DateFormatPreset)}
-          >
+          <Select value={dateFormat} onValueChange={(v) => setDateFormat(v as DateFormatPreset)}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
@@ -741,9 +833,11 @@ export function CsvImportWizard({
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">
-            {paymentHandling === 'skip' && 'Rows matching payment keywords will be skipped'}
+            {paymentHandling === 'skip' &&
+              'Matching payments will be skipped. Choose Include as-is to review both sides of card payments.'}
             {paymentHandling === 'income' && 'Payment rows will be imported as income'}
-            {paymentHandling === 'include' && 'All rows will be imported as-is'}
+            {paymentHandling === 'include' &&
+              'Keep both sides of card payments for review in Transactions.'}
           </p>
         </div>
 
@@ -826,90 +920,140 @@ export function CsvImportWizard({
     </div>
   )
 
-  // Render preview step
+  const pageSize = 20
   const renderPreview = () => (
-    <div className="space-y-4 max-h-[60vh] overflow-y-auto">
-      {/* Summary */}
-      <div className="flex gap-4">
-        <div className="flex-1 p-4 rounded-lg bg-muted">
-          <div className="text-2xl font-bold">{previewTransactions.length}</div>
-          <div className="text-sm text-muted-foreground">Transactions to import</div>
-        </div>
-        {skippedPayments > 0 && (
-          <div className="flex-1 p-4 rounded-lg bg-muted">
-            <div className="text-2xl font-bold">{skippedPayments}</div>
-            <div className="text-sm text-muted-foreground">Payment rows skipped</div>
-          </div>
-        )}
-        {parseErrors.length > 0 && (
-          <div className="flex-1 p-4 rounded-lg bg-destructive/10">
-            <div className="text-2xl font-bold text-destructive">{parseErrors.length}</div>
-            <div className="text-sm text-destructive">Rows with errors</div>
-          </div>
-        )}
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap gap-3 rounded-xl bg-muted p-3">
+        <strong>{included} selected</strong>
+        {accountId && <span>{accountLabels[accountId]}</span>}
+        <span>{choices.filter((c) => c.duplicate).length} possible duplicates</span>
+        <span>{choices.filter((c) => c.include && !c.itemId).length} uncategorized</span>
+        <span>{skippedPayments} payments skipped</span>
       </div>
-
-      {/* Errors */}
       {parseErrors.length > 0 && (
-        <div className="space-y-2">
-          <Label className="text-destructive flex items-center gap-2">
-            <AlertCircle className="h-4 w-4" />
-            Parse Errors
-          </Label>
-          <div className="max-h-32 overflow-y-auto border rounded-lg p-2 bg-destructive/5">
-            {parseErrors.slice(0, 10).map((err, i) => (
-              <div key={i} className="text-sm text-destructive">
-                Row {err.row}: {err.message}
-              </div>
+        <div className="rounded-xl border border-amber-500/40 p-3">
+          <details>
+            <summary className="cursor-pointer">
+              {parseErrors.length} invalid rows · see details
+            </summary>
+            {parseErrors.map((e, i) => (
+              <p key={i} className="text-xs">
+                Row {e.row} · {e.message}
+              </p>
             ))}
-            {parseErrors.length > 10 && (
-              <div className="text-sm text-muted-foreground">
-                ...and {parseErrors.length - 10} more
-              </div>
-            )}
-          </div>
+          </details>
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              checked={acceptErrors}
+              onChange={(e) => setAcceptErrors(e.target.checked)}
+            />
+            Skip invalid rows and import the selected entries
+          </label>
         </div>
       )}
-
-      {/* Transaction preview */}
-      <div className="space-y-2">
-        <Label>Transaction Preview (first 20)</Label>
-        <div className="overflow-x-auto border rounded-lg">
-          <table className="w-full text-sm">
-            <thead className="bg-muted">
-              <tr>
-                <th className="px-3 py-2 text-left">Date</th>
-                <th className="px-3 py-2 text-left">Description</th>
-                <th className="px-3 py-2 text-right">Amount</th>
-                <th className="px-3 py-2 text-left">Item</th>
-                <th className="px-3 py-2 text-left">Month</th>
-              </tr>
-            </thead>
-            <tbody>
-              {previewTransactions.slice(0, 20).map((tx, i) => (
-                <tr key={i} className="border-t">
-                  <td className="px-3 py-2 whitespace-nowrap">{tx.date}</td>
-                  <td className="px-3 py-2">{tx.description}</td>
-                  <td
-                    className={`px-3 py-2 text-right whitespace-nowrap ${tx.amount < 0 ? 'text-green-600' : ''}`}
-                  >
-                    {tx.amount < 0 ? '+' : ''}${Math.abs(tx.amount).toFixed(2)}
-                  </td>
-                  <td className="px-3 py-2">
-                    <Badge variant="outline">{tx.itemName}</Badge>
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{tx.budgetMonth}</td>
-                </tr>
+      <p className="text-xs text-muted-foreground">
+        Possible duplicates start unchecked. Select one only if it is a separate transaction. Review
+        suggested items before importing.
+      </p>
+      <div className="max-h-[40vh] overflow-auto rounded-xl border">
+        <table className="w-full text-left text-sm">
+          <thead className="sticky top-0 bg-muted text-xs">
+            <tr>
+              {['Keep', 'Date / budget', 'Description', 'Amount', 'Budget item'].map((h) => (
+                <th key={h} className="p-2">
+                  {h}
+                </th>
               ))}
-            </tbody>
-          </table>
-        </div>
-        {previewTransactions.length > 20 && (
-          <p className="text-sm text-muted-foreground text-center">
-            ...and {previewTransactions.length - 20} more transactions
-          </p>
-        )}
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {previewTransactions.slice(page * pageSize, (page + 1) * pageSize).map((tx, index) => {
+              const i = page * pageSize + index
+              const choice = choices[i]
+              const options = optionsByMonth[tx.budgetMonth]
+              function change(update: Partial<ImportChoice>) {
+                setChoices((prev) => prev.map((c, n) => (n === i ? { ...c, ...update } : c)))
+              }
+              return (
+                <tr key={i} className="hover:bg-muted/40">
+                  <td className="p-2">
+                    <input
+                      aria-label={'Include ' + tx.description + ' ' + tx.date}
+                      type="checkbox"
+                      checked={choice.include}
+                      onChange={(e) => change({ include: e.target.checked, remember: undefined })}
+                    />
+                  </td>
+                  <td className="whitespace-nowrap p-2">
+                    {tx.date}
+                    <p className="text-xs text-muted-foreground">
+                      {tx.budgetMonth}
+                      {!options && ' · No plan'}
+                    </p>
+                  </td>
+                  <td className="max-w-56 p-2 wrap-anywhere">
+                    {tx.description || 'No description'}
+                    {tx.card && <p className="text-xs text-muted-foreground">{tx.card}</p>}
+                    {tx.duplicate && <Badge variant="outline">Possible duplicate</Badge>}
+                  </td>
+                  <td className="p-2 text-right tabular-nums">
+                    {formatCurrency(Math.abs(tx.amount))}
+                    <p className="text-xs text-muted-foreground">
+                      {tx.amount < 0 ? 'Credit' : 'Outflow'}
+                    </p>
+                  </td>
+                  <td className="p-2">
+                    <select
+                      aria-label={'Budget item for ' + tx.description}
+                      className="w-40 rounded-lg border bg-background p-2 text-xs"
+                      disabled={!choice.include || !options}
+                      value={choice.itemId}
+                      onChange={(e) => change({ itemId: e.target.value, remember: false })}
+                    >
+                      <option value="">Uncategorized</option>
+                      {options?.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                    {choice.include &&
+                      choice.itemId &&
+                      choice.remember !== undefined &&
+                      tx.description.trim() && (
+                        <label className="mt-1 flex items-center gap-1 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={choice.remember}
+                            onChange={(e) => change({ remember: e.target.checked })}
+                          />
+                          Remember merchant
+                        </label>
+                      )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
       </div>
+      {choices.length > pageSize && (
+        <div className="flex items-center justify-between">
+          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
+            Previous
+          </Button>
+          Page {page + 1} of {Math.ceil(choices.length / pageSize)}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={(page + 1) * pageSize >= choices.length}
+            onClick={() => setPage(page + 1)}
+          >
+            Next page
+          </Button>
+        </div>
+      )}
     </div>
   )
 
@@ -957,8 +1101,11 @@ export function CsvImportWizard({
             Cancel
           </Button>
           {step === 'preview' ? (
-            <Button onClick={handleImport} disabled={isLoading || previewTransactions.length === 0}>
-              {isLoading ? 'Importing...' : `Import ${previewTransactions.length} Transactions`}
+            <Button
+              onClick={handleImport}
+              disabled={isLoading || !included || (parseErrors.length > 0 && !acceptErrors)}
+            >
+              {isLoading ? 'Importing...' : `Import ${included} Transactions`}
             </Button>
           ) : step !== 'select-file' ? (
             <Button
@@ -979,7 +1126,7 @@ export function CsvImportWizard({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh]">
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Import Transactions</DialogTitle>
           <DialogDescription>

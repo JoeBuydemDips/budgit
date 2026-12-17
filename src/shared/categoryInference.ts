@@ -1,4 +1,4 @@
-import { BudgetItem, LearnedItemMapping } from './types'
+import type { BudgetItem, LearnedItemMapping } from './types'
 
 // Merchant name to item ID mappings
 const MERCHANT_ITEMS: Record<string, string> = {
@@ -248,9 +248,11 @@ export function getItemSuggestions(
 export function learnItemMapping(
   merchantName: string,
   itemId: string,
-  learnedMappings: LearnedItemMapping[]
+  learnedMappings: LearnedItemMapping[],
+  replaceExisting = false
 ): LearnedItemMapping[] {
   const cleanName = cleanMerchantName(merchantName)
+  if (!cleanName) return learnedMappings
   const existingIndex = learnedMappings.findIndex(
     (mapping) => cleanMerchantName(mapping.merchantName) === cleanName
   )
@@ -267,18 +269,13 @@ export function learnItemMapping(
       }
     } else {
       // Different item, update if confidence is low or reset
-      if (existing.confidence < 0.5) {
+      if (replaceExisting || existing.confidence < 0.5) {
         learnedMappings[existingIndex] = {
           merchantName: cleanName,
           itemId,
           confidence: 0.6,
           lastUsed: new Date().toISOString()
         }
-      } else {
-        // High confidence, don't change but could log conflict
-        console.warn(
-          `High confidence mapping conflict for ${cleanName}: ${existing.itemId} vs ${itemId}`
-        )
       }
     }
   } else {

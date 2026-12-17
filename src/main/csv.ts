@@ -369,6 +369,7 @@ export interface ParsedTransaction {
   amount: number
   description: string
   date: string
+  accountId?: Transaction['accountId']
   card?: string
 }
 
@@ -742,46 +743,35 @@ export function autoDetectColumnMapping(headers: string[]): Partial<ColumnMappin
 }
 
 // Parse date based on format preset
-function parseDateWithFormat(dateStr: string, format: DateFormatPreset): Date | null {
-  if (!dateStr) return null
-
-  if (format === 'auto') {
-    // Try to auto-detect format
-    if (/^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
-      return new Date(dateStr)
-    } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(dateStr)) {
-      const [month, day, year] = dateStr.split('/').map(Number)
-      return new Date(year, month - 1, day)
-    } else if (/^\d{1,2}\/\d{1,2}\/\d{2}$/.test(dateStr)) {
-      const [month, day, yearShort] = dateStr.split('/').map(Number)
-      const year = yearShort + 2000
-      return new Date(year, month - 1, day)
-    }
-    return null
-  }
-
-  switch (format) {
-    case 'YYYY-MM-DD':
-      return new Date(dateStr)
-    case 'MM/DD/YYYY': {
-      const [month, day, year] = dateStr.split('/').map(Number)
-      return new Date(year, month - 1, day)
-    }
-    case 'MM/DD/YY': {
-      const [month, day, yearShort] = dateStr.split('/').map(Number)
-      const year = yearShort + 2000
-      return new Date(year, month - 1, day)
-    }
-    case 'DD/MM/YYYY': {
-      const [day, month, year] = dateStr.split('/').map(Number)
-      return new Date(year, month - 1, day)
-    }
-    default:
-      return null
-  }
+function parseDateWithFormat(input: string, format: DateFormatPreset): Date | null {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(input)
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(input)
+  let year: number, month: number, day: number
+  if (iso && (format === 'auto' || format === 'YYYY-MM-DD')) {
+    year = Number(iso[1])
+    month = Number(iso[2])
+    day = Number(iso[3])
+  } else if (slash && format !== 'YYYY-MM-DD') {
+    if (format !== 'auto' && slash[3].length !== (format === 'MM/DD/YY' ? 2 : 4)) return null
+    year = Number(slash[3]) + (slash[3].length === 2 ? 2000 : 0)
+    month = Number(slash[format === 'DD/MM/YYYY' ? 2 : 1])
+    day = Number(slash[format === 'DD/MM/YYYY' ? 1 : 2])
+  } else return null
+  const result = new Date(Date.UTC(year, month - 1, day))
+  return result.getUTCFullYear() === year &&
+    result.getUTCMonth() === month - 1 &&
+    result.getUTCDate() === day
+    ? result
+    : null
 }
 
-// Parse amount based on column mapping and sign mode
+function parseMoney(value: string): number {
+  const cleaned = value.trim()
+  if (!/^[-+]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(cleaned)) return NaN
+  const amount = Number(cleaned.replace(/[$,]/g, ''))
+  return Number.isSafeInteger(Math.round(amount * 100)) ? amount : NaN
+}
+
 function parseAmountWithMapping(
   row: Record<string, string>,
   mapping: ColumnMapping,
@@ -791,9 +781,9 @@ function parseAmountWithMapping(
   if (mapping.debitAmount && mapping.creditAmount) {
     const debitStr = row[mapping.debitAmount] || ''
     const creditStr = row[mapping.creditAmount] || ''
-    const debit = parseFloat(debitStr.replace(/[^0-9.-]/g, '')) || 0
-    const credit = parseFloat(creditStr.replace(/[^0-9.-]/g, '')) || 0
-
+    const debit = debitStr ? Math.abs(parseMoney(debitStr)) : 0
+    const credit = creditStr ? Math.abs(parseMoney(creditStr)) : 0
+    if (!Number.isFinite(debit + credit) || (debit && credit)) return NaN
     // Debit = expense (positive), Credit = income (negative)
     if (debit > 0) return Math.abs(debit)
     if (credit > 0) return -Math.abs(credit)
@@ -803,23 +793,22 @@ function parseAmountWithMapping(
   // Single amount column with transaction type
   if (mapping.amount && mapping.transactionType) {
     const amountStr = row[mapping.amount] || ''
-    const amount = parseFloat(amountStr.replace(/[^0-9.-]/g, '')) || 0
+    const amount = parseMoney(amountStr)
     const txType = (row[mapping.transactionType] || '').toLowerCase()
 
     if (signMode === 'absolute-with-type') {
-      if (txType === 'credit' || txType === 'deposit') {
+      if (txType === 'credit' || txType === 'deposit' || txType === 'cr') {
         return -Math.abs(amount) // Income
-      } else {
-        return Math.abs(amount) // Expense
       }
+      return ['debit', 'withdrawal', 'dr', 'purchase'].includes(txType) ? Math.abs(amount) : NaN
     }
-    return amount
+    return signMode === 'inverted' ? -amount : amount
   }
 
   // Single amount column only
   if (mapping.amount) {
     const amountStr = row[mapping.amount] || ''
-    const amount = parseFloat(amountStr.replace(/[^0-9.-]/g, '')) || 0
+    const amount = parseMoney(amountStr)
 
     if (signMode === 'inverted') {
       return -amount // Flip sign
@@ -868,6 +857,7 @@ export function parseTransactionsWithMapping(
   options: {
     dateFormat?: DateFormatPreset
     amountSignMode?: AmountSignMode
+    accountId?: CsvImportProfile['accountId']
     paymentHandling?: PaymentRowHandling
     paymentKeywords?: string[]
     defaultItemId?: string
@@ -939,6 +929,10 @@ export function parseTransactionsWithMapping(
   for (let i = 1; i < lines.length; i++) {
     const values = parseCSVLine(lines[i])
     const rowNum = i + 1
+    if (values.length !== headers.length) {
+      errors.push({ row: rowNum, field: 'row', message: 'Column count differs from header.' })
+      continue
+    }
 
     // Create row object with header keys
     const row: Record<string, string> = {}
@@ -969,13 +963,17 @@ export function parseTransactionsWithMapping(
       amount = -Math.abs(amount) // Force negative (income)
     }
 
-    if (amount === 0) {
-      // Skip zero amount rows
+    if (!Number.isFinite(amount) || amount === 0) {
+      errors.push({
+        row: rowNum,
+        field: 'amount',
+        message: 'Check amount and debit or credit columns.'
+      })
       continue
     }
 
     // Determine budget month from date
-    const budgetMonth = `${parsedDate.getFullYear()}-${(parsedDate.getMonth() + 1).toString().padStart(2, '0')}`
+    const budgetMonth = isoDate.slice(0, 7)
 
     // Get description
     const description = row[mapping.description] || ''
@@ -1016,6 +1014,7 @@ export function parseTransactionsWithMapping(
       amount,
       description,
       date: isoDate,
+      accountId: options.accountId,
       card
     })
   }

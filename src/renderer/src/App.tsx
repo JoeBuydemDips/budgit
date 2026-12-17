@@ -21,7 +21,8 @@ import type {
   BudgetCategoryChange,
   IncomeSourceUpdate
 } from '../../shared/types'
-import { getBudgetDisplayItems } from '../../shared/budgetCategories'
+import { TransactionDialog } from '@/components/TransactionDialog'
+import { getBudgetCategories, getBudgetDisplayItems } from '../../shared/budgetCategories'
 
 const VIEW_TITLES: Record<ViewType, string> = {
   dashboard: 'Dashboard',
@@ -32,6 +33,8 @@ const VIEW_TITLES: Record<ViewType, string> = {
 }
 
 function App(): React.JSX.Element {
+  const [expense, setExpense] = useState<{ itemId?: string }>()
+  const requestExpense = (itemId?: string) => setExpense({ itemId })
   const [focusItem, setFocusItem] = useState<{ month: string; id: string }>()
   const [groupPreferences, setGroupPreferences] = useState<Record<string, Record<string, boolean>>>(
     {}
@@ -61,6 +64,16 @@ function App(): React.JSX.Element {
     deleteTransaction,
     unassignTransaction
   } = useTransactions(currentMonth)
+
+  const expenseItems = useMemo(() => {
+    if (!budget) return monthItems
+    const active = new Set(
+      getBudgetCategories(budget, monthItems)
+        .filter((category) => !category.archived)
+        .flatMap((category) => category.itemIds)
+    )
+    return monthItems.filter((item) => active.has(item.id) || item.id === uncategorizedId)
+  }, [budget, monthItems, uncategorizedId])
 
   // Refresh budget when transactions change
   const handleAddTransaction = async (transaction: Parameters<typeof addTransaction>[0]) => {
@@ -208,7 +221,7 @@ function App(): React.JSX.Element {
                   budget={budget}
                   uncategorizedId={uncategorizedId}
                   items={monthItems}
-                  transactions={transactions}
+                  transactions={transactions.filter((tx) => !tx.transfer)}
                   loading={budgetLoading}
                   currentMonth={currentMonth}
                   budgets={budgets}
@@ -221,7 +234,7 @@ function App(): React.JSX.Element {
                   onUpdateItem={updateItem}
                   onRemoveFromBudget={handleRemoveItemFromBudget}
                   onChangeCategory={handleChangeBudgetCategory}
-                  onAddTransaction={handleAddTransaction}
+                  onRequestExpense={requestExpense}
                   onUpdateTransaction={handleUpdateTransaction}
                   onDeleteTransaction={handleUnassignTransaction}
                 />
@@ -251,7 +264,7 @@ function App(): React.JSX.Element {
                       }}
                       budget={budget}
                       items={monthItems}
-                      transactions={transactions}
+                      transactions={transactions.filter((tx) => !tx.transfer)}
                       loading={budgetLoading}
                       currentMonth={currentMonth}
                       hasAnyBudgets={budgetsLoading ? null : budgets.length > 0}
@@ -259,18 +272,35 @@ function App(): React.JSX.Element {
                         setFocusItem(undefined)
                         setCurrentView('budget')
                       }}
-                      onAddTransaction={handleAddTransaction}
+                      onRequestExpense={requestExpense}
                     />
                   )}
                   {currentView === 'transactions' && (
                     <TransactionsView
+                      budgets={budgets}
+                      onImportRefresh={async () => {
+                        await Promise.all([
+                          refreshItems(),
+                          refreshTransactions(),
+                          refreshBudget(),
+                          refreshBudgets()
+                        ])
+                      }}
+                      key={currentMonth}
+                      onPaymentChange={async () => {
+                        await Promise.all([
+                          refreshTransactions(),
+                          refreshBudget(),
+                          refreshBudgets()
+                        ])
+                      }}
                       reviewOutsidePlan={currentMonth === reviewMonth}
                       budget={budget}
                       uncategorizedId={uncategorizedId}
                       transactions={transactions}
                       items={monthItems}
                       currentMonth={currentMonth}
-                      onAddTransaction={handleAddTransaction}
+                      onRequestExpense={requestExpense}
                       onUpdateTransaction={handleUpdateTransaction}
                       onDeleteTransaction={handleDeleteTransaction}
                     />
@@ -289,6 +319,16 @@ function App(): React.JSX.Element {
         </ErrorBoundary>
       </div>
 
+      {expense && (
+        <TransactionDialog
+          key={currentMonth}
+          items={expenseItems}
+          defaultItemId={expense.itemId}
+          currentMonth={currentMonth}
+          onClose={() => setExpense(undefined)}
+          onSave={handleAddTransaction}
+        />
+      )}
       <BudgetManagerDialog
         open={showBudgetManager}
         onOpenChange={setShowBudgetManager}

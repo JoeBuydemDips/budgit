@@ -1,7 +1,15 @@
+import { BankSync } from '@/components/BankSync'
+import { accountLabels } from '../../../shared/types'
+import { AddExpenseButton } from '@/components/AddExpenseButton'
+import { TransactionDialog } from '@/components/TransactionDialog'
+import { CsvImportWizard } from '@/components/CsvImportWizard'
+import { Upload } from 'lucide-react'
+import { PaymentReview } from '@/components/PaymentReview'
+import { needsPaymentReview } from '../../../shared/cardPayments'
+import { ArrowLeftRight } from 'lucide-react'
 import { outsidePlan } from '@/lib/spendingReview'
 import { useEffect, useState } from 'react'
 import {
-  Plus,
   Pencil,
   Trash2,
   Search,
@@ -41,13 +49,16 @@ import {
 import type { Budget, BudgetItem, Transaction } from '../../../shared/types'
 
 interface TransactionsViewProps {
+  budgets: Budget[]
+  onImportRefresh: () => Promise<void>
+  onPaymentChange: () => Promise<void>
   reviewOutsidePlan?: boolean
   budget: Budget | null
   uncategorizedId?: string
   transactions: Transaction[]
   items: BudgetItem[]
   currentMonth: string
-  onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
+  onRequestExpense: (itemId?: string) => void
   onUpdateTransaction: (
     id: string,
     updates: Partial<Omit<Transaction, 'id' | 'createdAt'>>
@@ -56,17 +67,26 @@ interface TransactionsViewProps {
 }
 
 export function TransactionsView({
+  budgets,
+  onImportRefresh,
+  onPaymentChange,
   reviewOutsidePlan,
   budget,
   uncategorizedId,
   transactions,
   items,
   currentMonth,
-  onAddTransaction,
+  onRequestExpense,
   onUpdateTransaction,
   onDeleteTransaction
 }: TransactionsViewProps) {
-  const [showAddDialog, setShowAddDialog] = useState(false)
+  const [review, setReview] = useState<Transaction | null>(null)
+  const candidates = transactions.filter(needsPaymentReview)
+  const [importOpen, setImportOpen] = useState(false)
+  const [droppedFile, setDroppedFile] = useState<File>()
+  const [feedback, setFeedback] = useState('')
+  const [dragging, setDragging] = useState(false)
+
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [filterItem, setFilterItem] = useState<string>('all')
@@ -84,7 +104,9 @@ export function TransactionsView({
   const [bulkDeleting, setBulkDeleting] = useState(false)
 
   const uncategorizedCount = uncategorizedId
-    ? transactions.filter((transaction) => transaction.itemId === uncategorizedId).length
+    ? transactions.filter(
+        (transaction) => !transaction.transfer && transaction.itemId === uncategorizedId
+      ).length
     : 0
 
   useEffect(() => {
@@ -97,7 +119,7 @@ export function TransactionsView({
   }, [currentMonth, initialCategory])
 
   const handleSelectAll = () => {
-    setSelectedTransactions(filteredTransactions.map((t) => t.id))
+    setSelectedTransactions(filteredTransactions.filter((t) => !t.transfer).map((t) => t.id))
   }
 
   const handleClearSelection = () => {
@@ -137,11 +159,15 @@ export function TransactionsView({
     const transactionDate = txn.date.split('T')[0]
 
     if (filterItem !== 'all' && txn.itemId !== filterItem) return false
-    if (filterCategory === 'outside-plan') {
+    if (filterCategory === 'transfers') {
+      if (!txn.transfer) return false
+    } else if (filterCategory === 'payments') {
+      if (!needsPaymentReview(txn)) return false
+    } else if (filterCategory === 'outside-plan') {
       if (!outsidePlan(txn, categoriesByItem, uncategorizedId)) return false
     } else if (
       filterCategory !== 'all' &&
-      (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory
+      (txn.transfer || (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory)
     )
       return false
     if (startDate && transactionDate < startDate) return false
@@ -150,6 +176,8 @@ export function TransactionsView({
       const searchLower = searchQuery.toLowerCase()
       return (
         txn.description.toLowerCase().includes(searchLower) ||
+        txn.merchant?.toLowerCase().includes(searchLower) ||
+        (txn.accountId && accountLabels[txn.accountId].toLowerCase().includes(searchLower)) ||
         (item?.name || 'Uncategorized').toLowerCase().includes(searchLower)
       )
     }
@@ -185,10 +213,10 @@ export function TransactionsView({
         day: 'numeric'
       }),
       transactions: txns,
-      total: txns.reduce((sum, t) => sum + t.amount, 0)
+      total: txns.reduce((sum, t) => sum + (t.transfer ? 0 : t.amount), 0)
     }))
 
-  const totalSpent = filteredTransactions.reduce((sum, t) => sum + t.amount, 0)
+  const totalSpent = filteredTransactions.reduce((sum, t) => sum + (t.transfer ? 0 : t.amount), 0)
   const hasActiveFilters =
     searchQuery !== '' ||
     filterItem !== 'all' ||
@@ -205,19 +233,122 @@ export function TransactionsView({
   }
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div
+      className={cn(
+        'space-y-6 max-w-5xl mx-auto min-h-[70vh] rounded-xl',
+        dragging && 'ring-2 ring-primary ring-offset-4'
+      )}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        if (importOpen) return
+        const files = e.dataTransfer.files
+        if (files.length !== 1 || !files[0].name.toLowerCase().endsWith('.csv')) {
+          setFeedback('Drop one CSV statement at a time.')
+          return
+        }
+        setDroppedFile(files[0])
+        setImportOpen(true)
+      }}
+    >
+      <CsvImportWizard
+        open={importOpen}
+        droppedFile={droppedFile}
+        onOpenChange={(value) => {
+          setImportOpen(value)
+          if (!value) setDroppedFile(undefined)
+        }}
+        budgets={budgets}
+        onRefresh={async () => {
+          clearFilters()
+          setSelectedTransactions([])
+          await onImportRefresh()
+        }}
+        onImportComplete={(result) => {
+          if (result.success)
+            setFeedback(
+              'Imported ' +
+                result.imported +
+                ' · Skipped ' +
+                (result.skipped + (result.skippedPayments ?? 0)) +
+                ' across the selected months.'
+            )
+        }}
+      />
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Transactions</h1>
           <p className="text-muted-foreground">{formatMonth(parseMonthKey(currentMonth))}</p>
         </div>
-        <Button onClick={() => setShowAddDialog(true)} className="w-full sm:w-auto">
-          <Plus className="h-4 w-4 mr-2" />
-          Add Expense
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload /> Import CSV
+          </Button>
+          <AddExpenseButton onRequestExpense={onRequestExpense} />
+        </div>
       </div>
 
+      <BankSync month={currentMonth} count={transactions.length} onRefresh={onImportRefresh} />
+      <div
+        className="flex items-center justify-between rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground"
+        role="status"
+      >
+        <span>
+          {dragging
+            ? 'Release to review your CSV'
+            : feedback || 'Drop a bank or card CSV here to review it before importing.'}
+        </span>
+        {feedback && (
+          <Button size="sm" variant="ghost" onClick={() => setFeedback('')}>
+            Dismiss
+          </Button>
+        )}
+      </div>
+      {review && (
+        <PaymentReview
+          row={review}
+          close={() => setReview(null)}
+          refresh={async () => {
+            setSelectedTransactions([])
+            await onPaymentChange()
+          }}
+        />
+      )}
+      {candidates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border bg-primary/5 p-4">
+          <ArrowLeftRight className="size-5 text-primary" />
+          <div className="flex-1">
+            <p className="font-medium">
+              {candidates.length} possible card {candidates.length === 1 ? 'payment' : 'payments'}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Confirm transfers to keep card payments out of your spending.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              clearFilters()
+              setSelectedTransactions([])
+              setFilterCategory('payments')
+            }}
+          >
+            Review payments
+          </Button>
+        </div>
+      )}
       {transactions.length > 0 && (
         <>
           {/* Filters */}
@@ -241,6 +372,8 @@ export function TransactionsView({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All categories</SelectItem>
+                    <SelectItem value="payments">Possible payments</SelectItem>
+                    <SelectItem value="transfers">Transfers</SelectItem>
                     <SelectItem value="outside-plan">Outside the plan</SelectItem>
                     {categories.map(({ id, name }) => (
                       <SelectItem key={id} value={id}>
@@ -310,7 +443,7 @@ export function TransactionsView({
               {filteredTransactions.length !== 1 ? 's' : ''}
             </span>
             <span className="text-sm font-medium">
-              Total:{' '}
+              Net outflow excluding transfers:{' '}
               <span
                 className={cn(
                   'tabular-nums',
@@ -383,15 +516,11 @@ export function TransactionsView({
               <div>
                 <p className="font-medium">No transactions found</p>
                 <p className="text-sm text-muted-foreground">
-                  {hasActiveFilters ? 'Try adjusting your filters' : 'Start tracking your expenses'}
+                  {hasActiveFilters
+                    ? 'Try adjusting your filters'
+                    : 'Drop a CSV here or use the buttons above to get started.'}
                 </p>
               </div>
-              {!hasActiveFilters && (
-                <Button size="sm" className="mt-2" onClick={() => setShowAddDialog(true)}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add your first expense
-                </Button>
-              )}
             </div>
           </CardContent>
         </Card>
@@ -411,36 +540,54 @@ export function TransactionsView({
                         {index > 0 && <Separator className="my-2" />}
                         <div className="flex items-center gap-4 py-2 group">
                           <Checkbox
+                            disabled={!!txn.transfer}
                             checked={selectedTransactions.includes(txn.id)}
                             onCheckedChange={() => handleToggleSelect(txn.id)}
                             className="mt-0.5"
                           />
                           {/* Description & Item */}
                           <div className="flex-1 min-w-0">
-                            <p className="font-medium truncate">{txn.description || 'Expense'}</p>
-                            <Badge
-                              variant="secondary"
-                              className="mt-1 text-xs font-normal"
-                              style={{
-                                backgroundColor:
-                                  item && item.id !== uncategorizedId
-                                    ? `${getBudgetItemColor(item, categoriesByItem)}20`
-                                    : undefined,
-                                color:
-                                  item && item.id !== uncategorizedId
-                                    ? getBudgetItemColor(item, categoriesByItem)
-                                    : undefined
-                              }}
-                            >
-                              {item?.name || 'Uncategorized'}
-                            </Badge>
+                            <p className="font-medium truncate" title={txn.description}>
+                              {txn.merchant || txn.description || 'Transaction'}
+                            </p>
+                            {txn.accountId && (
+                              <p className="text-xs text-muted-foreground">
+                                {accountLabels[txn.accountId]}
+                              </p>
+                            )}
+                            {txn.transfer ? (
+                              <Badge variant="secondary">
+                                Card payment · {txn.transfer.peerId ? 'Linked' : 'Transfer'}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="secondary"
+                                className="mt-1 text-xs font-normal"
+                                style={{
+                                  backgroundColor:
+                                    item && item.id !== uncategorizedId
+                                      ? `${getBudgetItemColor(item, categoriesByItem)}20`
+                                      : undefined,
+                                  color:
+                                    item && item.id !== uncategorizedId
+                                      ? getBudgetItemColor(item, categoriesByItem)
+                                      : undefined
+                                }}
+                              >
+                                {item?.name || 'Uncategorized'}
+                              </Badge>
+                            )}
                           </div>
 
                           {/* Amount */}
                           <div className="text-right">
                             <p
                               className={`font-semibold tabular-nums ${
-                                txn.amount >= 0 ? 'text-red-600' : 'text-green-600'
+                                txn.transfer
+                                  ? 'text-muted-foreground'
+                                  : txn.amount >= 0
+                                    ? 'text-red-600'
+                                    : 'text-green-600'
                               }`}
                             >
                               {txn.amount >= 0 ? '-' : '+'}
@@ -451,21 +598,35 @@ export function TransactionsView({
                           {/* Actions */}
                           <div className="flex items-center gap-1">
                             <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => setEditingTransaction(txn)}
+                              variant={needsPaymentReview(txn) ? 'outline' : 'ghost'}
+                              size="sm"
+                              title="Review card payment"
+                              aria-label={'Review card payment for ' + txn.description}
+                              onClick={() => setReview(txn)}
                             >
-                              <Pencil className="h-4 w-4" />
+                              <ArrowLeftRight />
+                              {needsPaymentReview(txn) ? 'Review' : txn.transfer ? 'Transfer' : ''}
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => setDeleteConfirm(txn.id)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {!txn.transfer && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  onClick={() => setEditingTransaction(txn)}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                                  onClick={() => setDeleteConfirm(txn.id)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -530,6 +691,8 @@ export function TransactionsView({
               Are you sure you want to permanently delete {selectedTransactions.length} selected
               transaction{selectedTransactions.length !== 1 ? 's' : ''}? This action cannot be
               undone.
+              {transactions.some((t) => t.bankRef && selectedTransactions.includes(t.id)) &&
+                ' Linked bank entries will move to Ignored in Bank sync.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -549,32 +712,15 @@ export function TransactionsView({
         </DialogContent>
       </Dialog>
 
-      {/* Add Transaction Dialog */}
-      <TransactionDialog
-        open={showAddDialog}
-        onOpenChange={setShowAddDialog}
-        items={items}
-        currentMonth={currentMonth}
-        onSave={async (data) => {
-          await onAddTransaction(data)
-          setShowAddDialog(false)
-        }}
-      />
-
-      {/* Edit Transaction Dialog */}
-      <TransactionDialog
-        open={!!editingTransaction}
-        onOpenChange={(open) => !open && setEditingTransaction(null)}
-        items={items}
-        currentMonth={currentMonth}
-        transaction={editingTransaction || undefined}
-        onSave={async (data) => {
-          if (editingTransaction) {
-            await onUpdateTransaction(editingTransaction.id, data)
-          }
-          setEditingTransaction(null)
-        }}
-      />
+      {editingTransaction && (
+        <TransactionDialog
+          items={items}
+          currentMonth={currentMonth}
+          transaction={editingTransaction}
+          onClose={() => setEditingTransaction(null)}
+          onSave={(data) => onUpdateTransaction(editingTransaction.id, data)}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!deleteConfirm} onOpenChange={(open) => !open && setDeleteConfirm(null)}>
@@ -583,6 +729,8 @@ export function TransactionsView({
             <DialogTitle>Delete Transaction</DialogTitle>
             <DialogDescription>
               Are you sure you want to delete this transaction? This action cannot be undone.
+              {transactions.find((t) => t.id === deleteConfirm)?.bankRef &&
+                ' The bank entry will move to Ignored in Bank sync. Restoring it returns it to review without your local edits.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -604,145 +752,5 @@ export function TransactionsView({
         </DialogContent>
       </Dialog>
     </div>
-  )
-}
-
-interface TransactionDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  items: BudgetItem[]
-  currentMonth: string
-  transaction?: Transaction
-  onSave: (data: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
-}
-
-function TransactionDialog({
-  open,
-  onOpenChange,
-  items,
-  currentMonth,
-  transaction,
-  onSave
-}: TransactionDialogProps) {
-  const [amount, setAmount] = useState('')
-  const [itemId, setItemId] = useState('')
-  const [description, setDescription] = useState('')
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0])
-  const [saving, setSaving] = useState(false)
-
-  // Reset form when dialog opens or transaction changes
-  useEffect(() => {
-    if (open) {
-      if (transaction) {
-        setAmount(transaction.amount.toString())
-        setItemId(transaction.itemId)
-        setDescription(transaction.description)
-        setDate(new Date(transaction.date).toISOString().split('T')[0])
-      } else {
-        setAmount('')
-        setItemId('')
-        setDescription('')
-        setDate(new Date().toISOString().split('T')[0])
-      }
-    }
-  }, [open, transaction])
-
-  const handleSave = async () => {
-    if (!amount || !itemId) return
-
-    setSaving(true)
-    await onSave({
-      amount: parseFloat(amount),
-      itemId,
-      description,
-      date: new Date(date).toISOString(),
-      budgetMonth: currentMonth
-    })
-    setSaving(false)
-
-    // Reset form
-    setAmount('')
-    setItemId('')
-    setDescription('')
-    setDate(new Date().toISOString().split('T')[0])
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{transaction ? 'Edit' : 'Add'} Expense</DialogTitle>
-          <DialogDescription>
-            {transaction ? 'Update the expense details' : 'Record a new expense'}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="amount">Amount</Label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                $
-              </span>
-              <Input
-                id="amount"
-                type="text"
-                inputMode="decimal"
-                placeholder="0.00"
-                className="pl-7"
-                value={amount}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/[^0-9.]/g, '')
-                  setAmount(val)
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="item">Item</Label>
-            <Select value={itemId} onValueChange={setItemId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select an item" />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="description">Description (optional)</Label>
-            <Input
-              id="description"
-              placeholder="What was this expense for?"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="date">Date</Label>
-            <Input id="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!amount || parseFloat(amount) <= 0 || !itemId || saving}
-            onClick={handleSave}
-          >
-            {saving ? 'Saving...' : transaction ? 'Update' : 'Add'} Expense
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

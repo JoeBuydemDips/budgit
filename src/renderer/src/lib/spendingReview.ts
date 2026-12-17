@@ -6,5 +6,7 @@ export function outsidePlan(
   categories: Map<string, BudgetCategory>,
   uncategorizedId?: string
 ): boolean {
-  return tx.amount > 0 && (!categories.has(tx.itemId) || tx.itemId === uncategorizedId)
+  return (
+    !tx.transfer && tx.amount > 0 && (!categories.has(tx.itemId) || tx.itemId === uncategorizedId)
+  )
 }

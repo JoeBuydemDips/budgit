@@ -1,3 +1,4 @@
+import { AddExpenseButton } from '@/components/AddExpenseButton'
 import { outsidePlan } from '@/lib/spendingReview'
 import { categoryIcon } from '@/lib/categoryIcons'
 import { useState } from 'react'
@@ -11,7 +12,6 @@ import {
   Info,
   ArrowDownWideNarrow,
   Layers,
-  Plus,
   TrendingUp,
   TrendingDown,
   Wallet,
@@ -32,7 +32,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
 import { cn, getMonthKey, formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
-import { AddTransactionDialog } from '@/components/AddTransactionDialog'
 import type { Budget, BudgetWithComputed, BudgetItem, Transaction } from '../../../shared/types'
 import {
   getBudgetCategories,
@@ -84,7 +83,7 @@ interface DashboardProps {
   currentMonth: string
   hasAnyBudgets: boolean | null
   onNavigateToBudget: () => void
-  onAddTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<void>
+  onRequestExpense: (itemId?: string) => void
 }
 
 export function Dashboard({
@@ -99,10 +98,8 @@ export function Dashboard({
   currentMonth,
   hasAnyBudgets,
   onNavigateToBudget,
-  onAddTransaction
+  onRequestExpense
 }: DashboardProps): React.JSX.Element {
-  const [showAddTransaction, setShowAddTransaction] = useState(false)
-
   if (loading || hasAnyBudgets === null) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -339,10 +336,7 @@ export function Dashboard({
           <Button variant="outline" onClick={onNavigateToBudget}>
             Review budget
           </Button>
-          <Button onClick={() => setShowAddTransaction(true)}>
-            <Plus className="h-4 w-4" />
-            Add expense
-          </Button>
+          <AddExpenseButton onRequestExpense={onRequestExpense} />
         </div>
       </div>
 
@@ -496,19 +490,9 @@ export function Dashboard({
       {/* Recent Transactions */}
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <CardTitle className="text-lg">Recent Transactions</CardTitle>
-            <Button variant="link" className="px-0" onClick={onTransactions}>
-              View all transactions <ArrowRight />
-            </Button>
-          </div>
-          <Button
-            size="sm"
-            onClick={() => setShowAddTransaction(true)}
-            className="w-full sm:w-auto"
-          >
-            <Plus className="h-4 w-4 mr-1" />
-            Add
+          <CardTitle className="text-lg">Recent Transactions</CardTitle>
+          <Button variant="link" className="self-start px-0 sm:self-auto" onClick={onTransactions}>
+            View all transactions <ArrowRight />
           </Button>
         </CardHeader>
         <CardContent>
@@ -516,14 +500,6 @@ export function Dashboard({
             <div className="text-center py-8">
               <Receipt className="h-8 w-8 mx-auto mb-2 text-muted-foreground opacity-50" />
               <p className="text-muted-foreground text-sm">No transactions yet</p>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={() => setShowAddTransaction(true)}
-              >
-                Add your first transaction
-              </Button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -579,14 +555,6 @@ export function Dashboard({
           )}
         </CardContent>
       </Card>
-
-      <AddTransactionDialog
-        open={showAddTransaction}
-        onOpenChange={setShowAddTransaction}
-        items={items}
-        currentMonth={currentMonth}
-        onAddTransaction={onAddTransaction}
-      />
     </div>
   )
 }

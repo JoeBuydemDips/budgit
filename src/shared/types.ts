@@ -85,7 +85,27 @@ export interface BudgetWithComputed extends Budget {
   }
 }
 
+export type PaymentDecision = 'transfer' | 'dismiss' | 'undo'
+export interface ImportChoice {
+  remember?: boolean
+  include: boolean
+  itemId: string
+  duplicate: boolean
+}
+// Local sources for one checking account and one card. No bank credentials or account numbers.
+export const accountLabels = {
+  'capital-one-checking': 'Capital One checking',
+  'capital-one-credit': 'Capital One credit card'
+} as const
+export type AccountId = keyof typeof accountLabels
+
 export interface Transaction {
+  bankRef?: string
+  paymentHint?: boolean
+  merchant?: string
+  accountId?: AccountId
+  transfer?: { peerId?: string }
+  paymentDismissed?: boolean
   id: string
   budgetMonth: string // Format: YYYY-MM
   itemId: string // The budget item this transaction belongs to
@@ -114,6 +134,7 @@ export interface LearnedItemMapping {
 }
 
 export interface StoreSchema {
+  bankDecisions?: import('./bank').BankDecisions
   items: BudgetItem[]
   budgets: Budget[]
   transactions: Transaction[]
@@ -216,6 +237,7 @@ export type PaymentRowHandling =
 
 // Saved import profile for reuse
 export interface CsvImportProfile {
+  accountId?: AccountId
   id: string
   name: string // User-friendly name: "Chase Credit Card", "Daily Bread Debit"
   mapping: ColumnMapping
@@ -229,20 +251,29 @@ export interface CsvImportProfile {
 
 // Common column name aliases for auto-detection
 export const COLUMN_ALIASES: Record<keyof ColumnMapping, string[]> = {
-  date: ['date', 'transaction date', 'trans date', 'posted date', 'post date', 'txn date'],
+  date: [
+    'date',
+    'transaction date',
+    'trans date',
+    'posted date',
+    'post date',
+    'txn date',
+    'posted transaction date'
+  ],
   amount: ['amount', 'transaction amount', 'trans amount', 'total', 'value'],
   debitAmount: ['debit', 'debit amount', 'withdrawal', 'expense', 'charge'],
   creditAmount: ['credit', 'credit amount', 'deposit', 'payment'],
   description: [
     'description',
     'transaction description',
+    'transaction details',
     'merchant',
     'memo',
     'details',
     'payee',
     'name'
   ],
-  category: ['category', 'type', 'expense type', 'classification'],
+  category: ['category', 'item', 'expense type', 'classification'],
   card: ['card', 'card no', 'card no.', 'card number', 'account', 'account number'],
   transactionType: ['transaction type', 'type', 'trans type', 'dr/cr', 'debit/credit']
 }

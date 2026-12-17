@@ -1,3 +1,6 @@
+import type { BankRequest, BankState } from '../shared/bank'
+import type { ImportChoice } from '../shared/types'
+import type { PaymentDecision } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
@@ -23,6 +26,7 @@ import type {
 
 // Budget API for renderer
 const budgetApi = {
+  bank: (req: BankRequest): Promise<BankState> => ipcRenderer.invoke('bank:request', req),
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   updateSettings: (settings: Partial<AppSettings>): Promise<AppSettings> =>
@@ -76,6 +80,10 @@ const budgetApi = {
     ipcRenderer.invoke('budget:getNextMonth', month),
 
   // Transactions
+  paymentMatches: (id: string): Promise<Transaction[]> =>
+    ipcRenderer.invoke('transactions:matches', id),
+  reviewPayment: (id: string, decision: PaymentDecision, peerId?: string): Promise<void> =>
+    ipcRenderer.invoke('transactions:review', id, decision, peerId),
   getTransactions: (month: string): Promise<Transaction[]> =>
     ipcRenderer.invoke('transactions:list', month),
   addTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>): Promise<Transaction> =>
@@ -183,6 +191,7 @@ const budgetApi = {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       defaultItemId?: string
@@ -190,6 +199,7 @@ const budgetApi = {
   ): Promise<{
     transactions: Array<{
       budgetMonth: string
+      duplicate: boolean
       itemName: string
       amount: number
       description: string
@@ -206,9 +216,11 @@ const budgetApi = {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string
+      choices?: ImportChoice[]
     }
   ): Promise<{
     success: boolean
