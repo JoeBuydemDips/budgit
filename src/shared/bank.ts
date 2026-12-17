@@ -6,7 +6,8 @@ export type BankRequest =
   | { action: 'forget' }
   | { action: 'mode'; mode: BankState['mode'] }
   | { action: 'automatic'; enabled: boolean }
-  | { action: 'preview'; month: string }
+  | { action: 'accounts' }
+  | { action: 'preview'; month: string; accounts?: string[] }
   | { action: 'save'; batch: string; indices: number[] }
 
 export interface BankRow {
@@ -24,7 +25,8 @@ export interface BankState {
   remembered: boolean
   automatic: boolean
   lastSync?: string
-  health: 'idle' | 'ready' | 'attention' | 'renew'
+  health: 'idle' | 'ready' | 'attention' | 'renew' | 'choose'
+  options?: BankOption[]
   checking: boolean
   connected: boolean
   linking: boolean
@@ -37,4 +39,11 @@ export interface BankState {
     changed: number
     accounts: AccountId[]
   }
+}
+
+export interface BankOption {
+  key: string
+  kind: 'checking' | 'credit card'
+  label: string
+  selected: boolean
 }

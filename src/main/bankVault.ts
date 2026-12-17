@@ -8,7 +8,7 @@ export interface BankSettings {
   credentials?: { client_id: string; secret: string }
   link?: { token: string; renew: boolean }
   automatic: boolean
-  health: 'idle' | 'ready' | 'attention' | 'renew'
+  health: 'idle' | 'ready' | 'attention' | 'renew' | 'choose'
 }
 
 export function requireKeychain(): void {

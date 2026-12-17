@@ -72,7 +72,10 @@ test('review flags CSV or manual overlap and never reimports an existing bank ID
   assert.equal(changed.rows.length, 0)
 })
 test('rejects ambiguous accounts, non-Capital One live data, incomplete pagination and foreign currency', async () => {
-  await assert.rejects(read(fixture([page], [checking, checking])), /only one/)
+  await assert.rejects(
+    read(fixture([page], [checking, { ...checking, account_id: 'other' }])),
+    /Choose which/
+  )
   await assert.rejects(read(fixture([page], [checking], 'Another bank')), /Capital One only/)
   await assert.rejects(read(fixture([{ ...page, has_more: true }])), /Incomplete/)
   await assert.rejects(
@@ -129,4 +132,53 @@ test('removal from the feed flags a saved row without deleting it', async () => 
   assert.equal(reviewMonth(updated, '2026-01', saved).changed, 1)
   assert.equal(saved.length, 1)
   assert.equal(updated.activity.length, 0)
+})
+
+test('extra linked accounts require a choice, retain stable IDs and replay history when switched', async () => {
+  const other = { ...checking, account_id: 'other', mask: '4567', name: 'Second checking' }
+  const accounts = [checking, other, card]
+  const feed = {
+    ...page,
+    next_cursor: 'saved',
+    added: [
+      row,
+      { ...row, transaction_id: 'two', account_id: 'other' },
+      { ...row, transaction_id: 'three', account_id: 'b' }
+    ]
+  }
+  const post = fixture([feed, { ...page, added: [], next_cursor: 'next' }], accounts)
+  let options
+  await assert.rejects(syncActivity(post, '', false), (error) => {
+    options = error.options
+    return options.length === 3
+  })
+  assert.match(options[1].label, /4567/)
+  assert.deepEqual(
+    options.map((o) => o.selected),
+    [false, false, true]
+  )
+  const [a, b, c] = options.map((o) => o.key)
+  for (const invalid of [[], [a, b], [c, 'unknown']]) {
+    await assert.rejects(syncActivity(post, '', false, undefined, invalid), /Choose which/)
+  }
+  const first = await syncActivity(post, '', false, undefined, [b, c])
+  assert.deepEqual(
+    first.activity.map((t) => t.transaction_id),
+    ['two', 'three']
+  )
+  const resumed = await syncActivity(
+    fixture([feed, { ...page, added: [], next_cursor: 'next' }], [other, card, checking]),
+    '',
+    false,
+    JSON.parse(JSON.stringify(first))
+  )
+  assert.equal(resumed.cursor, 'next')
+  assert.deepEqual(resumed.activity, first.activity)
+  await assert.rejects(syncActivity(fixture(), '', false, resumed), /Choose which/)
+  const switched = await syncActivity(post, '', false, resumed, [a])
+  assert.deepEqual(
+    switched.activity.map((t) => t.transaction_id),
+    ['one']
+  )
+  assert.equal(switched.cursor, 'saved')
 })

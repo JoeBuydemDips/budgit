@@ -18,6 +18,7 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
+  const [accounts, setAccounts] = useState<string[]>([])
   const [selection, setSelection] = useState<number[]>([])
   async function run(req: BankRequest) {
     setBusy(true)
@@ -26,6 +27,7 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
     try {
       const next = await window.api.bank(req)
       setState(next)
+      setAccounts(next.options?.filter((o) => o.selected).map((o) => o.key) ?? [])
       setSelection(next.preview?.rows.flatMap((row, i) => (row.duplicate ? [] : [i])) ?? [])
       if (next.imported !== undefined) await onRefresh()
     } catch {
@@ -128,13 +130,15 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                 <p className="font-medium">
                   {state.checking
                     ? 'Checking for activity…'
-                    : state.health === 'renew'
-                      ? 'Renew access to continue'
-                      : state.health === 'attention'
-                        ? 'Last check failed'
-                        : state.health === 'ready'
-                          ? 'Connected'
-                          : 'Connected · Awaiting first check'}
+                    : state.health === 'choose'
+                      ? 'Choose accounts to continue'
+                      : state.health === 'renew'
+                        ? 'Renew access to continue'
+                        : state.health === 'attention'
+                          ? 'Last check failed'
+                          : state.health === 'ready'
+                            ? 'Connected'
+                            : 'Connected · Awaiting first check'}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {state.lastSync
@@ -151,25 +155,92 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                   Check hourly while Budgit is open
                 </label>
               </div>
-              <div className="flex flex-wrap gap-2 justify-between">
-                <Button disabled={busy} onClick={() => run({ action: 'preview', month })}>
-                  Check {formatMonth(parseMonthKey(month))}
-                </Button>
-                <Button
-                  disabled={busy || state.checking}
-                  variant="outline"
-                  onClick={() => run({ action: 'renew' })}
-                >
-                  Renew access
-                </Button>
-                <Button
-                  variant="ghost"
-                  disabled={busy || state.checking}
-                  onClick={() => setConfirm(!confirm)}
-                >
-                  {confirm ? 'Cancel' : 'Disconnect'}
-                </Button>
-              </div>
+              {state.options ? (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-semibold">Choose accounts to sync</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Select up to one of each from your existing connection. Previously imported
+                      transactions stay in your budget.
+                    </p>
+                  </div>
+                  {(['checking', 'credit card'] as const).map((kind) => {
+                    const options = state.options?.filter((o) => o.kind === kind) ?? []
+                    if (!options.length) return null
+                    return (
+                      <label className="block space-y-1 text-sm" key={kind}>
+                        <span>{kind === 'checking' ? 'Checking' : 'Credit card'}</span>
+                        <select
+                          className="block w-full rounded-lg border bg-background p-2"
+                          disabled={busy}
+                          value={options.find((o) => accounts.includes(o.key))?.key ?? ''}
+                          onChange={(e) => {
+                            const key = e.target.value
+                            setAccounts((old) => [
+                              ...old.filter((k) => !options.some((o) => o.key === k)),
+                              ...(key ? [key] : [])
+                            ])
+                          }}
+                        >
+                          <option value="">Skip this type</option>
+                          {options.map((o) => (
+                            <option key={o.key} value={o.key}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )
+                  })}
+                  <div className="flex gap-2">
+                    <Button
+                      disabled={busy || !accounts.length}
+                      onClick={() => run({ action: 'preview', month, accounts })}
+                    >
+                      Save and check {formatMonth(parseMonthKey(month))}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => run({ action: 'status' })}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2 justify-between">
+                  <Button
+                    disabled={busy || state.checking}
+                    onClick={() => run({ action: 'preview', month })}
+                  >
+                    Check {formatMonth(parseMonthKey(month))}
+                  </Button>
+                  <Button
+                    disabled={busy || state.checking}
+                    variant="outline"
+                    onClick={() => run({ action: 'renew' })}
+                  >
+                    Renew access
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={busy || state.checking}
+                    onClick={() => setConfirm(!confirm)}
+                  >
+                    {confirm ? 'Cancel' : 'Disconnect'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="px-0"
+                    variant="link"
+                    disabled={busy || state.checking}
+                    onClick={() => run({ action: 'accounts' })}
+                  >
+                    Choose accounts
+                  </Button>
+                </div>
+              )}
               {confirm && (
                 <div className="text-sm space-y-2">
                   <p>
@@ -264,7 +335,7 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
           )}
           {busy && <p role="status">Checking connection…</p>}
           {(error || state?.error) && (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
               {error || state?.error}
             </p>
           )}

@@ -5,7 +5,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BankRequest, BankState } from '../shared/bank'
 import { encryptedFile, requireKeychain, type BankSettings } from './bankVault'
-import { BankError, reviewMonth, syncActivity, type BankCache, type Post } from './plaid'
+import {
+  ChooseAccounts,
+  BankError,
+  reviewMonth,
+  syncActivity,
+  type BankCache,
+  type Post
+} from './plaid'
 import { getTransactions, importTransactions } from './store'
 
 export function registerBank() {
@@ -97,17 +104,19 @@ export function registerBank() {
     return data
   }
   const token = () => safeStorage.decryptString(readFileSync(file))
-  async function sync(): Promise<void> {
+  async function sync(selection?: string[] | 'choose'): Promise<void> {
     checking = true
     nextCheck = Date.now() + 60 * 60 * 1000
     try {
-      const next = await syncActivity(post, token(), live, cache)
+      const next = await syncActivity(post, token(), live, cache, selection)
       cacheFile.write(next)
       cache = next
       review = undefined
       update({ health: 'ready' })
     } catch (e) {
-      if (config.health !== 'renew') update({ health: 'attention' })
+      if (e instanceof ChooseAccounts) {
+        if (selection !== 'choose') update({ health: 'choose' })
+      } else if (config.health !== 'renew') update({ health: 'attention' })
       throw e
     } finally {
       checking = false
@@ -258,9 +267,12 @@ export function registerBank() {
       cache = undefined
       cacheFile.clear()
       update({ automatic: false, link: undefined, health: 'idle' })
+    } else if (req.action === 'accounts' && existsSync(file)) {
+      review = undefined
+      await sync('choose')
     } else if (req.action === 'preview' && existsSync(file)) {
       review = undefined
-      await sync()
+      await sync(req.accounts)
       if (!cache) throw new BankError('No activity available.')
       const data = reviewMonth(cache, req.month, getTransactions())
       const batch = randomUUID()
@@ -306,7 +318,14 @@ export function registerBank() {
     busy = true
     try {
       load()
-      if (!config.automatic || !credentials || config.link || config.health === 'renew') return
+      if (
+        !config.automatic ||
+        !credentials ||
+        config.link ||
+        config.health === 'renew' ||
+        config.health === 'choose'
+      )
+        return
       if (cache && Date.now() - Date.parse(cache.checkedAt) < 60 * 60 * 1000) return
       await sync()
     } catch {
@@ -329,6 +348,7 @@ export function registerBank() {
     try {
       return await handle(req)
     } catch (e) {
+      if (e instanceof ChooseAccounts) return { ...state(), options: e.options }
       return {
         ...state(),
         error:

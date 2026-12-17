@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { BankRow } from '../shared/bank'
+import type { BankRow, BankOption } from '../shared/bank'
 import type { AccountId, Transaction } from '../shared/types'
 import { duplicateIndex } from '../shared/transactionEntry'
 
 export type Post = <T>(path: string, body: Record<string, unknown>) => Promise<T>
-type Account = { account_id: string; subtype: string }
+type Account = { account_id: string; subtype: string; name?: string; mask?: string | null }
 type Activity = {
   account_id: string
   transaction_id: string
@@ -23,6 +23,14 @@ type Page = {
   transactions_update_status?: string
 }
 export class BankError extends Error {}
+
+export class ChooseAccounts extends BankError {
+  options: BankOption[]
+  constructor(options: BankOption[]) {
+    super('Choose which linked accounts to use.')
+    this.options = options
+  }
+}
 
 export interface BankCache {
   cursor: string
@@ -46,7 +54,8 @@ export async function syncActivity(
   post: Post,
   access_token: string,
   live: boolean,
-  previous?: BankCache
+  previous?: BankCache,
+  selection?: string[] | 'choose'
 ): Promise<BankCache> {
   const { accounts, item } = await post<{ accounts: Account[]; item: { institution_id: string } }>(
     '/accounts/get',
@@ -63,16 +72,50 @@ export async function syncActivity(
       )
   }
   const sources = new Map<string, AccountId>()
-  for (const [subtype, id] of [
+  const options: BankOption[] = []
+  const previousSources = new Map(previous?.sources)
+
+  const requested = Array.isArray(selection) ? new Set(selection) : undefined
+  let ambiguous = false
+  for (const [kind, id] of [
     ['checking', 'capital-one-checking'],
     ['credit card', 'capital-one-credit']
   ] as const) {
-    const matches = accounts.filter((a) => a.subtype === subtype)
-    if (matches.length > 1)
-      throw new BankError('Select only one checking account and one credit card when linking.')
-    if (matches.length) sources.set(matches[0].account_id, id)
+    const matches = accounts.filter((a) => a.subtype === kind)
+    if (matches.length > 1 && !previous) ambiguous = true
+    for (const [index, account] of matches.entries()) {
+      const key = createHash('sha256').update(account.account_id).digest('hex')
+      const selected = previous
+        ? previousSources.get(account.account_id) === id
+        : matches.length === 1
+      const name = account.name?.trim() || (kind === 'checking' ? 'Checking' : 'Credit card')
+      const mask = account.mask?.slice(-4)
+      options.push({
+        key,
+        kind,
+        label:
+          name +
+          (mask ? ' · •••• ' + mask : '') +
+          (matches.length > 1 ? ' (#' + (index + 1) + ')' : ''),
+        selected
+      })
+
+      if (requested ? requested.has(key) : selected) sources.set(account.account_id, id)
+    }
   }
-  if (!sources.size) throw new BankError('Select a checking account or credit card when linking.')
+  if (!options.length)
+    throw new BankError('No checking account or credit card is available on this connection.')
+  const stale = previous && previous.sources.some(([key, id]) => sources.get(key) !== id)
+  if (
+    selection === 'choose' ||
+    (!requested && (ambiguous || stale)) ||
+    !sources.size ||
+    new Set(sources.values()).size !== sources.size ||
+    (requested && requested.size !== sources.size)
+  )
+    throw new ChooseAccounts(options)
+  // The old cursor only covers the activity we kept for the earlier selection.
+  if (previous && (stale || sources.size !== previous.sources.length)) previous = undefined
   // Stage the entire pagination cycle before replacing the durable snapshot.
   const activity = new Map((previous?.activity ?? []).map((tx) => [tx.transaction_id, tx]))
   const removed = new Set(previous?.removed)
