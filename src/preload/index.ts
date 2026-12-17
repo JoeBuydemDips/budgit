@@ -1,3 +1,4 @@
+import type { PaymentDecision } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
@@ -76,6 +77,10 @@ const budgetApi = {
     ipcRenderer.invoke('budget:getNextMonth', month),
 
   // Transactions
+  paymentMatches: (id: string): Promise<Transaction[]> =>
+    ipcRenderer.invoke('transactions:matches', id),
+  reviewPayment: (id: string, decision: PaymentDecision, peerId?: string): Promise<void> =>
+    ipcRenderer.invoke('transactions:review', id, decision, peerId),
   getTransactions: (month: string): Promise<Transaction[]> =>
     ipcRenderer.invoke('transactions:list', month),
   addTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>): Promise<Transaction> =>

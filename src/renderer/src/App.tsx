@@ -208,7 +208,7 @@ function App(): React.JSX.Element {
                   budget={budget}
                   uncategorizedId={uncategorizedId}
                   items={monthItems}
-                  transactions={transactions}
+                  transactions={transactions.filter((tx) => !tx.transfer)}
                   loading={budgetLoading}
                   currentMonth={currentMonth}
                   budgets={budgets}
@@ -251,7 +251,7 @@ function App(): React.JSX.Element {
                       }}
                       budget={budget}
                       items={monthItems}
-                      transactions={transactions}
+                      transactions={transactions.filter((tx) => !tx.transfer)}
                       loading={budgetLoading}
                       currentMonth={currentMonth}
                       hasAnyBudgets={budgetsLoading ? null : budgets.length > 0}
@@ -264,6 +264,14 @@ function App(): React.JSX.Element {
                   )}
                   {currentView === 'transactions' && (
                     <TransactionsView
+                      key={currentMonth}
+                      onPaymentChange={async () => {
+                        await Promise.all([
+                          refreshTransactions(),
+                          refreshBudget(),
+                          refreshBudgets()
+                        ])
+                      }}
                       reviewOutsidePlan={currentMonth === reviewMonth}
                       budget={budget}
                       uncategorizedId={uncategorizedId}

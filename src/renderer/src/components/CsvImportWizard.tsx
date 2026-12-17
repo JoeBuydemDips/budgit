@@ -91,7 +91,7 @@ export function CsvImportWizard({
   // Configuration state
   const [dateFormat, setDateFormat] = useState<DateFormatPreset>('auto')
   const [amountSignMode, setAmountSignMode] = useState<AmountSignMode>('standard')
-  const [paymentHandling, setPaymentHandling] = useState<PaymentRowHandling>('skip')
+  const [paymentHandling, setPaymentHandling] = useState<PaymentRowHandling>('include')
   const [paymentKeywords, setPaymentKeywords] = useState<string[]>([
     'PAYMENT',
     'MOBILE PYMT',
@@ -147,7 +147,7 @@ export function CsvImportWizard({
       setMapping({ date: '', description: '' })
       setDateFormat('auto')
       setAmountSignMode('standard')
-      setPaymentHandling('skip')
+      setPaymentHandling('include')
       setTargetMonth('csv')
       setPreviewTransactions([])
       setParseErrors([])
@@ -218,16 +218,13 @@ export function CsvImportWizard({
   }
 
   // Apply saved profile
-  const applyProfile = useCallback(
-    (profile: CsvImportProfile) => {
-      setMapping(profile.mapping)
-      setDateFormat(profile.dateFormat)
-      setAmountSignMode(profile.amountSignMode)
-      setPaymentHandling(profile.paymentHandling)
-      setPaymentKeywords(profile.paymentKeywords)
-    },
-    []
-  )
+  const applyProfile = useCallback((profile: CsvImportProfile) => {
+    setMapping(profile.mapping)
+    setDateFormat(profile.dateFormat)
+    setAmountSignMode(profile.amountSignMode)
+    setPaymentHandling(profile.paymentHandling)
+    setPaymentKeywords(profile.paymentKeywords)
+  }, [])
 
   // Handle profile selection
   const handleProfileSelect = async (profileId: string) => {
@@ -618,7 +615,9 @@ export function CsvImportWizard({
                 <SelectValue placeholder="(optional)" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">No item column (auto-infer from description)</SelectItem>
+                <SelectItem value="__none__">
+                  No item column (auto-infer from description)
+                </SelectItem>
                 {headers.map((h) => (
                   <SelectItem key={h} value={h}>
                     {h}
@@ -633,7 +632,10 @@ export function CsvImportWizard({
 
           <div className="space-y-1">
             <Label>Card/Account Column</Label>
-            <Select value={mapping.card || '__none__'} onValueChange={(v) => updateMapping('card', v)}>
+            <Select
+              value={mapping.card || '__none__'}
+              onValueChange={(v) => updateMapping('card', v)}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="(optional)" />
               </SelectTrigger>
@@ -681,10 +683,7 @@ export function CsvImportWizard({
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label>Date Format</Label>
-          <Select
-            value={dateFormat}
-            onValueChange={(v) => setDateFormat(v as DateFormatPreset)}
-          >
+          <Select value={dateFormat} onValueChange={(v) => setDateFormat(v as DateFormatPreset)}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
@@ -741,9 +740,11 @@ export function CsvImportWizard({
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">
-            {paymentHandling === 'skip' && 'Rows matching payment keywords will be skipped'}
+            {paymentHandling === 'skip' &&
+              'Matching payments will be skipped. Choose Include as-is to review both sides of card payments.'}
             {paymentHandling === 'income' && 'Payment rows will be imported as income'}
-            {paymentHandling === 'include' && 'All rows will be imported as-is'}
+            {paymentHandling === 'include' &&
+              'Keep both sides of card payments for review in Transactions.'}
           </p>
         </div>
 

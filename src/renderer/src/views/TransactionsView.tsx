@@ -1,3 +1,6 @@
+import { PaymentReview } from '@/components/PaymentReview'
+import { needsPaymentReview } from '../../../shared/cardPayments'
+import { ArrowLeftRight } from 'lucide-react'
 import { outsidePlan } from '@/lib/spendingReview'
 import { useEffect, useState } from 'react'
 import {
@@ -41,6 +44,7 @@ import {
 import type { Budget, BudgetItem, Transaction } from '../../../shared/types'
 
 interface TransactionsViewProps {
+  onPaymentChange: () => Promise<void>
   reviewOutsidePlan?: boolean
   budget: Budget | null
   uncategorizedId?: string
@@ -56,6 +60,7 @@ interface TransactionsViewProps {
 }
 
 export function TransactionsView({
+  onPaymentChange,
   reviewOutsidePlan,
   budget,
   uncategorizedId,
@@ -66,6 +71,8 @@ export function TransactionsView({
   onUpdateTransaction,
   onDeleteTransaction
 }: TransactionsViewProps) {
+  const [review, setReview] = useState<Transaction | null>(null)
+  const candidates = transactions.filter(needsPaymentReview)
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
@@ -84,7 +91,9 @@ export function TransactionsView({
   const [bulkDeleting, setBulkDeleting] = useState(false)
 
   const uncategorizedCount = uncategorizedId
-    ? transactions.filter((transaction) => transaction.itemId === uncategorizedId).length
+    ? transactions.filter(
+        (transaction) => !transaction.transfer && transaction.itemId === uncategorizedId
+      ).length
     : 0
 
   useEffect(() => {
@@ -97,7 +106,7 @@ export function TransactionsView({
   }, [currentMonth, initialCategory])
 
   const handleSelectAll = () => {
-    setSelectedTransactions(filteredTransactions.map((t) => t.id))
+    setSelectedTransactions(filteredTransactions.filter((t) => !t.transfer).map((t) => t.id))
   }
 
   const handleClearSelection = () => {
@@ -137,11 +146,15 @@ export function TransactionsView({
     const transactionDate = txn.date.split('T')[0]
 
     if (filterItem !== 'all' && txn.itemId !== filterItem) return false
-    if (filterCategory === 'outside-plan') {
+    if (filterCategory === 'transfers') {
+      if (!txn.transfer) return false
+    } else if (filterCategory === 'payments') {
+      if (!needsPaymentReview(txn)) return false
+    } else if (filterCategory === 'outside-plan') {
       if (!outsidePlan(txn, categoriesByItem, uncategorizedId)) return false
     } else if (
       filterCategory !== 'all' &&
-      (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory
+      (txn.transfer || (categoriesByItem.get(txn.itemId)?.id ?? item?.group) !== filterCategory)
     )
       return false
     if (startDate && transactionDate < startDate) return false
@@ -185,10 +198,10 @@ export function TransactionsView({
         day: 'numeric'
       }),
       transactions: txns,
-      total: txns.reduce((sum, t) => sum + t.amount, 0)
+      total: txns.reduce((sum, t) => sum + (t.transfer ? 0 : t.amount), 0)
     }))
 
-  const totalSpent = filteredTransactions.reduce((sum, t) => sum + t.amount, 0)
+  const totalSpent = filteredTransactions.reduce((sum, t) => sum + (t.transfer ? 0 : t.amount), 0)
   const hasActiveFilters =
     searchQuery !== '' ||
     filterItem !== 'all' ||
@@ -218,6 +231,40 @@ export function TransactionsView({
         </Button>
       </div>
 
+      {review && (
+        <PaymentReview
+          row={review}
+          close={() => setReview(null)}
+          refresh={async () => {
+            setSelectedTransactions([])
+            await onPaymentChange()
+          }}
+        />
+      )}
+      {candidates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border bg-primary/5 p-4">
+          <ArrowLeftRight className="size-5 text-primary" />
+          <div className="flex-1">
+            <p className="font-medium">
+              {candidates.length} possible card {candidates.length === 1 ? 'payment' : 'payments'}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Confirm transfers to keep card payments out of your spending.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              clearFilters()
+              setSelectedTransactions([])
+              setFilterCategory('payments')
+            }}
+          >
+            Review payments
+          </Button>
+        </div>
+      )}
       {transactions.length > 0 && (
         <>
           {/* Filters */}
@@ -241,6 +288,8 @@ export function TransactionsView({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All categories</SelectItem>
+                    <SelectItem value="payments">Possible payments</SelectItem>
+                    <SelectItem value="transfers">Transfers</SelectItem>
                     <SelectItem value="outside-plan">Outside the plan</SelectItem>
                     {categories.map(({ id, name }) => (
                       <SelectItem key={id} value={id}>
@@ -310,7 +359,7 @@ export function TransactionsView({
               {filteredTransactions.length !== 1 ? 's' : ''}
             </span>
             <span className="text-sm font-medium">
-              Total:{' '}
+              Net outflow excluding transfers:{' '}
               <span
                 className={cn(
                   'tabular-nums',
@@ -411,36 +460,49 @@ export function TransactionsView({
                         {index > 0 && <Separator className="my-2" />}
                         <div className="flex items-center gap-4 py-2 group">
                           <Checkbox
+                            disabled={!!txn.transfer}
                             checked={selectedTransactions.includes(txn.id)}
                             onCheckedChange={() => handleToggleSelect(txn.id)}
                             className="mt-0.5"
                           />
                           {/* Description & Item */}
                           <div className="flex-1 min-w-0">
-                            <p className="font-medium truncate">{txn.description || 'Expense'}</p>
-                            <Badge
-                              variant="secondary"
-                              className="mt-1 text-xs font-normal"
-                              style={{
-                                backgroundColor:
-                                  item && item.id !== uncategorizedId
-                                    ? `${getBudgetItemColor(item, categoriesByItem)}20`
-                                    : undefined,
-                                color:
-                                  item && item.id !== uncategorizedId
-                                    ? getBudgetItemColor(item, categoriesByItem)
-                                    : undefined
-                              }}
-                            >
-                              {item?.name || 'Uncategorized'}
-                            </Badge>
+                            <p className="font-medium truncate">
+                              {txn.description || 'Transaction'}
+                            </p>
+                            {txn.transfer ? (
+                              <Badge variant="secondary">
+                                Card payment · {txn.transfer.peerId ? 'Linked' : 'Transfer'}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="secondary"
+                                className="mt-1 text-xs font-normal"
+                                style={{
+                                  backgroundColor:
+                                    item && item.id !== uncategorizedId
+                                      ? `${getBudgetItemColor(item, categoriesByItem)}20`
+                                      : undefined,
+                                  color:
+                                    item && item.id !== uncategorizedId
+                                      ? getBudgetItemColor(item, categoriesByItem)
+                                      : undefined
+                                }}
+                              >
+                                {item?.name || 'Uncategorized'}
+                              </Badge>
+                            )}
                           </div>
 
                           {/* Amount */}
                           <div className="text-right">
                             <p
                               className={`font-semibold tabular-nums ${
-                                txn.amount >= 0 ? 'text-red-600' : 'text-green-600'
+                                txn.transfer
+                                  ? 'text-muted-foreground'
+                                  : txn.amount >= 0
+                                    ? 'text-red-600'
+                                    : 'text-green-600'
                               }`}
                             >
                               {txn.amount >= 0 ? '-' : '+'}
@@ -451,21 +513,35 @@ export function TransactionsView({
                           {/* Actions */}
                           <div className="flex items-center gap-1">
                             <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => setEditingTransaction(txn)}
+                              variant={needsPaymentReview(txn) ? 'outline' : 'ghost'}
+                              size="sm"
+                              title="Review card payment"
+                              aria-label={'Review card payment for ' + txn.description}
+                              onClick={() => setReview(txn)}
                             >
-                              <Pencil className="h-4 w-4" />
+                              <ArrowLeftRight />
+                              {needsPaymentReview(txn) ? 'Review' : txn.transfer ? 'Transfer' : ''}
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => setDeleteConfirm(txn.id)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {!txn.transfer && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  onClick={() => setEditingTransaction(txn)}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                                  onClick={() => setDeleteConfirm(txn.id)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>

@@ -44,7 +44,12 @@ export function SpendingHistory({ budget, budgets, transactions, limit }: Props)
   useEffect(() => {
     let active = true
     const requests = keys
-      ? keys.split(',').map(async (key) => [key, await window.api.getTransactions(key)] as const)
+      ? keys
+          .split(',')
+          .map(
+            async (key) =>
+              [key, (await window.api.getTransactions(key)).filter((t) => !t.transfer)] as const
+          )
       : []
     Promise.all(requests)
       .then((entries) => {

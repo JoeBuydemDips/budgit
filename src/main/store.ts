@@ -1,3 +1,5 @@
+import { canPair } from '../shared/cardPayments'
+import type { PaymentDecision } from '../shared/types'
 import Store from 'electron-store'
 import { v4 as uuidv4 } from 'uuid'
 import {
@@ -442,6 +444,7 @@ export function createBudget(month: string, incomeTotal: number, copyFromMonth?:
   if (source) {
     const spentByItem = new Map<string, number>()
     for (const transaction of getTransactionsByMonth(source.month)) {
+      if (transaction.transfer) continue
       const spent = spentByItem.get(transaction.itemId) ?? 0
       spentByItem.set(transaction.itemId, spent + transaction.amount)
     }
@@ -714,8 +717,67 @@ export function getTransactionsByMonth(month: string): Transaction[] {
   return store.get('transactions').filter((t) => t.budgetMonth === month)
 }
 
+export function paymentMatches(id: string): Transaction[] {
+  const rows = getTransactions()
+  const tx = rows.find((row) => row.id === id)
+  if (!tx) return []
+  if (tx.transfer?.peerId) return rows.filter((row) => row.id === tx.transfer?.peerId)
+  return rows.filter((row) => !row.paymentDismissed && canPair(tx, row))
+}
+
+// Recheck both sides at confirmation time. Keep their original dates, items and amounts.
+export function reviewPayment(id: string, decision: PaymentDecision, peerId?: string): void {
+  const rows = getTransactions()
+  const tx = rows.find((row) => row.id === id)
+  if (!tx) throw new Error('Transaction no longer available.')
+  const affected = [tx]
+  if (decision === 'undo') {
+    if (tx.transfer?.peerId) {
+      const peer = rows.find((row) => row.id === tx.transfer?.peerId)
+      if (peer?.transfer?.peerId === id) {
+        delete peer.transfer
+        affected.push(peer)
+      }
+    }
+    delete tx.transfer
+    delete tx.paymentDismissed
+  } else if (decision === 'dismiss' && !tx.transfer) {
+    tx.paymentDismissed = true
+  } else if (decision === 'transfer' && !tx.transfer?.peerId) {
+    if (peerId) {
+      const peer = rows.find((row) => row.id === peerId)
+      if (!peer || peer.paymentDismissed || !canPair(tx, peer))
+        throw new Error('This payment match is no longer available.')
+      peer.transfer = { peerId: id }
+      affected.push(peer)
+    }
+    tx.transfer = peerId ? { peerId } : {}
+    delete tx.paymentDismissed
+  } else throw new Error('Review the transaction again.')
+  const budgets = getBudgets()
+  for (const budget of budgets) {
+    const changed = affected.filter((row) => row.budgetMonth === budget.month)
+    if (!changed.length || decision === 'dismiss') continue
+    for (const allocation of budget.allocations) {
+      if (!changed.some((row) => row.itemId === allocation.itemId)) continue
+      allocation.spent = rows
+        .filter(
+          (row) =>
+            !row.transfer &&
+            row.budgetMonth === budget.month &&
+            row.itemId === allocation.itemId &&
+            row.amount > 0
+        )
+        .reduce((sum, row) => sum + row.amount, 0)
+    }
+  }
+  store.set({ transactions: rows, budgets })
+}
+
 export function addTransaction(transaction: Omit<Transaction, 'id' | 'createdAt'>): Transaction {
   const transactions = store.get('transactions')
+  if (transaction.transfer || transaction.paymentDismissed)
+    throw new Error('Review payments separately.')
   const newTransaction: Transaction = {
     ...transaction,
     id: uuidv4(),
@@ -738,6 +800,8 @@ export function updateTransaction(
   if (index === -1) return null
 
   const oldTransaction = transactions[index]
+  if (oldTransaction.transfer || 'transfer' in updates || 'paymentDismissed' in updates)
+    throw new Error('Undo the transfer before editing.')
   const updated = { ...oldTransaction, ...updates }
   transactions[index] = updated
   store.set('transactions', transactions)
@@ -756,6 +820,7 @@ export function deleteTransaction(id: string): boolean {
   const transaction = transactions.find((t) => t.id === id)
   if (!transaction) return false
 
+  if (transaction.transfer) throw new Error('Undo the transfer before deleting.')
   const filtered = transactions.filter((t) => t.id !== id)
   store.set('transactions', filtered)
 
@@ -772,6 +837,7 @@ export function unassignTransaction(id: string): Transaction | null {
   if (index === -1) return null
 
   const oldTransaction = transactions[index]
+  if (oldTransaction.transfer) throw new Error('Undo the transfer first.')
   const uncategorizedItemId = getOrCreateUncategorizedItem()
 
   const updated: Transaction = {
@@ -795,7 +861,7 @@ function updateBudgetSpent(month: string): void {
   const index = budgets.findIndex((b) => b.month === month)
   if (index === -1) return
 
-  const monthTransactions = transactions.filter((t) => t.budgetMonth === month)
+  const monthTransactions = transactions.filter((t) => !t.transfer && t.budgetMonth === month)
   const budget = budgets[index]
 
   // Calculate spent for existing allocations
@@ -854,7 +920,7 @@ export function getBudgetWithSpent(month: string): BudgetWithComputed | null {
   const totals = transactions.reduce(
     (acc, t) => {
       // Only count positive amounts as spending (negative amounts are income/credits)
-      if (t.amount > 0) {
+      if (!t.transfer && t.amount > 0) {
         spentByItem[t.itemId] = (spentByItem[t.itemId] || 0) + t.amount
         acc.totalSpentAll += t.amount
 
@@ -904,7 +970,9 @@ export function getBudgetsWithSpent(): Budget[] {
   const transactions = store.get('transactions')
 
   return budgets.map((budget) => {
-    const monthTransactions = transactions.filter((t) => t.budgetMonth === budget.month)
+    const monthTransactions = transactions.filter(
+      (t) => !t.transfer && t.budgetMonth === budget.month
+    )
     const spentByItem: Record<string, number> = {}
     monthTransactions.forEach((t) => {
       spentByItem[t.itemId] = (spentByItem[t.itemId] || 0) + t.amount
@@ -1280,7 +1348,7 @@ function updateBudgetSpentForMonth(month: string): void {
   const index = budgets.findIndex((b) => b.month === month)
   if (index === -1) return
 
-  const monthTransactions = transactions.filter((t) => t.budgetMonth === month)
+  const monthTransactions = transactions.filter((t) => !t.transfer && t.budgetMonth === month)
   const budget = budgets[index]
 
   const updatedAllocations = budget.allocations.map((allocation) => {

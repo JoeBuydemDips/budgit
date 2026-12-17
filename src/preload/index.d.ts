@@ -1,3 +1,4 @@
+import type { PaymentDecision } from '../shared/types'
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
   BudgetItem,
@@ -67,6 +68,8 @@ interface BudgetAPI {
   getNextMonth: (month: string) => Promise<string>
 
   // Transactions
+  paymentMatches: (id: string) => Promise<Transaction[]>
+  reviewPayment: (id: string, decision: PaymentDecision, peerId?: string) => Promise<void>
   getTransactions: (month: string) => Promise<Transaction[]>
   addTransaction: (transaction: Omit<Transaction, 'id' | 'createdAt'>) => Promise<Transaction>
   updateTransaction: (

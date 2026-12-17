@@ -813,7 +813,7 @@ function parseAmountWithMapping(
         return Math.abs(amount) // Expense
       }
     }
-    return amount
+    return signMode === 'inverted' ? -amount : amount
   }
 
   // Single amount column only
@@ -975,7 +975,7 @@ export function parseTransactionsWithMapping(
     }
 
     // Determine budget month from date
-    const budgetMonth = `${parsedDate.getFullYear()}-${(parsedDate.getMonth() + 1).toString().padStart(2, '0')}`
+    const budgetMonth = isoDate.slice(0, 7)
 
     // Get description
     const description = row[mapping.description] || ''

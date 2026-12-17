@@ -1,3 +1,4 @@
+import type { PaymentDecision } from '../shared/types'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import { writeFile, readFile } from 'fs/promises'
 import Anthropic from '@anthropic-ai/sdk'
@@ -23,6 +24,8 @@ import {
   getBudgets,
   getBudgetsByMonths,
   getBudgetsWithSpent,
+  paymentMatches,
+  reviewPayment,
   getTransactionsByMonth,
   getTransactions,
   getTransactionsByDateRange,
@@ -201,6 +204,12 @@ export function registerIpcHandlers(): void {
   })
 
   // ============== Transactions ==============
+  ipcMain.handle('transactions:matches', (_, id: string) => paymentMatches(id))
+  ipcMain.handle(
+    'transactions:review',
+    (_, id: string, decision: PaymentDecision, peerId?: string) =>
+      reviewPayment(id, decision, peerId)
+  )
   ipcMain.handle('transactions:list', (_, month: string) => {
     return getTransactionsByMonth(month)
   })
@@ -679,7 +688,7 @@ export function registerIpcHandlers(): void {
         // Build context from budget data
         const items = getItems()
         const allBudgets = getBudgetsWithSpent()
-        const allTransactions = getTransactions()
+        const allTransactions = getTransactions().filter((tx) => !tx.transfer)
 
         // Filter by context months
         let filteredBudgets = allBudgets

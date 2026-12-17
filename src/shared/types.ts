@@ -85,7 +85,10 @@ export interface BudgetWithComputed extends Budget {
   }
 }
 
+export type PaymentDecision = 'transfer' | 'dismiss' | 'undo'
 export interface Transaction {
+  transfer?: { peerId?: string }
+  paymentDismissed?: boolean
   id: string
   budgetMonth: string // Format: YYYY-MM
   itemId: string // The budget item this transaction belongs to

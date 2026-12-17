@@ -2,6 +2,10 @@
 
 ## Transactions — next priority
 
+- Verify card payment review in the packaged preview. Test a single entry, later matching credit, cross-month payment and undo. Current suggestions use descriptions, equal amounts and a seven-day window. Confirmations are manual because imported card labels are optional.
+- Add stable checking and credit account identifiers before direct bank sync. Investigate read-only Capital One linking via Plaid, consent renewal, protected token storage, and reconciliation against CSV and manual entries. Keep offline entry available.
+- Track import batches and transfer links across exports and reimports. Existing CSV profiles can skip payment rows, so surface this before import and prevent a changed category from causing a duplicate.
+
 - Put quick entry and CSV upload together on Transactions. Reuse the existing Settings importer and saved profiles. Support choosing a file or dropping it onto the page.
 - Suggest the budget item from previous merchant choices, remember corrections, and make uncertain matches easy to review. Keep manual entry short and keyboard friendly.
 - Preview dates, budget months, amounts, and categories before saving. Flag possible duplicates, credits, and invalid rows. Let users correct or skip rows and show the final imported and skipped counts.
