@@ -1,9 +1,17 @@
 # Budgit backlog
 
+## Transactions — next priority
+
+- Put quick entry and CSV upload together on Transactions. Reuse the existing Settings importer and saved profiles. Support choosing a file or dropping it onto the page.
+- Suggest the budget item from previous merchant choices, remember corrections, and make uncertain matches easy to review. Keep manual entry short and keyboard friendly.
+- Preview dates, budget months, amounts, and categories before saving. Flag possible duplicates, credits, and invalid rows. Let users correct or skip rows and show the final imported and skipped counts.
+- Test with synthetic statements from multiple banks, including repeated uploads and files spanning months. Confirm existing transactions stay intact.
+
 ## Dashboard charts and insights
 
-- Decide what the dashboard should help someone answer at a glance, such as how much is left to assign, where spending is going, and which categories need attention.
-- Rework the charts around those everyday questions. Use plain-language takeaways, familiar comparisons such as planned versus spent, and clear labels so users can understand the numbers without reading a complex chart.
+- Review the dashboard preview with Kingsley, especially the separation of monthly assignments from category carryover, category drill-downs, same-day comparisons, and the six-month view. Check the new card tints, spending and calendar markers, chart contrast in both themes, and category sorting, expansion, and item navigation at narrow window widths before installation.
+- Let users mark fixed commitments and flexible spending before estimating discretionary money or flagging low balances. A large early bill alone should not trigger a warning.
+- Decide how to distinguish actual savings transfers and giving from planned amounts, including renamed categories, before adding goal progress or historical savings comparisons.
 
 ## AI Coach model picker and pricing
 
@@ -13,6 +21,8 @@
 
 ## App-wide UI and UX polish
 
+- Verify Budget remembers manual expansion choices separately by month during a session, while dashboard shortcuts only open their category temporarily.
+- Review the local category icon and color picker in the packaged preview. Check search, recent icons, keyboard navigation, and placement near window edges. Automatic icons follow names, while manual choices survive renames and budget copies until reset.
 - Review the rest of Budgit for confusing steps, inconsistent controls, and layouts that become crowded in smaller windows.
 - Prioritize improvements that make everyday budgeting and transaction review easier, with clear labels, accessible controls, and consistent feedback.
 

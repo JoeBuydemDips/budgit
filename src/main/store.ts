@@ -541,11 +541,17 @@ export function changeBudgetCategory(month: string, change: BudgetCategoryChange
     if (!name || name.length > 60 || /[\r\n]/.test(name) || !/^#[\da-f]{6}$/i.test(color)) {
       throw new Error('Enter a category name and choose a color.')
     }
+    const icon = change.icon
+    if (icon != null && (typeof icon !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(icon))) {
+      throw new Error('Choose a valid category icon.')
+    }
     if (category) {
+      if (icon === null) delete category.icon
+      else if (icon !== undefined) category.icon = icon
       category.name = name
       category.color = color
     } else {
-      categories.push({ id: uuidv4(), name, color, itemIds: [] })
+      categories.push({ id: uuidv4(), name, color, ...(icon ? { icon } : {}), itemIds: [] })
     }
   } else {
     if (!category) throw new Error('This category is no longer available.')
