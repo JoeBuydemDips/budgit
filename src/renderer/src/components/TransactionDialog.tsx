@@ -1,3 +1,4 @@
+import { AccountSelect } from './AccountSelect'
 import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -40,6 +41,7 @@ export function TransactionDialog({
   transaction,
   onSave
 }: TransactionDialogProps) {
+  const [accountId, setAccountId] = useState(transaction?.accountId)
   const [amount, setAmount] = useState(transaction ? String(Math.abs(transaction.amount)) : '')
   const [chosenItem, setChosenItem] = useState(transaction?.itemId ?? defaultItemId)
   const [description, setDescription] = useState(transaction?.description ?? '')
@@ -97,6 +99,7 @@ export function TransactionDialog({
         itemId,
         description,
         date,
+        accountId,
         budgetMonth: currentMonth
       })
       onClose()
@@ -197,6 +200,9 @@ export function TransactionDialog({
               ))}
           </div>
 
+          <div className="space-y-2">
+            <AccountSelect value={accountId} onChange={setAccountId} />
+          </div>
           <div className="space-y-2">
             <Label htmlFor="description">Description (optional)</Label>
             <Input

@@ -189,6 +189,7 @@ const budgetApi = {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       defaultItemId?: string
@@ -213,6 +214,7 @@ const budgetApi = {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string

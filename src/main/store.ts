@@ -1,4 +1,4 @@
-import { transactionKey } from '../shared/transactionEntry'
+import { duplicateIndex } from '../shared/transactionEntry'
 import type { ImportChoice } from '../shared/types'
 import { canPair } from '../shared/cardPayments'
 import type { PaymentDecision } from '../shared/types'
@@ -1239,6 +1239,7 @@ export function importTransactions(
     amount: number
     description: string
     date: string
+    accountId?: Transaction['accountId']
     card?: string
   }>,
   targetMonth?: string,
@@ -1257,12 +1258,12 @@ export function importTransactions(
   const newTransactions: Transaction[] = []
 
   const learnedMappings = store.get('learnedMappings')
-  const seen = new Set(existingTransactions.map(transactionKey))
+  const seen = duplicateIndex(existingTransactions)
   const itemIds = new Set(items.map((item) => item.id))
   for (const [index, tx] of transactions.entries()) {
     const choice = choices?.[index]
-    const key = transactionKey(tx)
-    if ((choice && !choice.include) || (seen.has(key) && !choice?.duplicate)) {
+
+    if ((choice && !choice.include) || (seen.has(tx) && !choice?.duplicate)) {
       skipped++
       continue
     }
@@ -1271,7 +1272,7 @@ export function importTransactions(
       : (findMatchingItem(tx.itemName, items) ?? uncategorizedItemId)
     if (!itemIds.has(itemId) && itemId !== uncategorizedItemId)
       throw new Error('Budget items changed. Review the statement again.')
-    seen.add(key)
+    seen.add(tx)
     const newTx: Transaction = {
       id: uuidv4(),
       budgetMonth: targetMonth || tx.budgetMonth,
@@ -1280,6 +1281,7 @@ export function importTransactions(
       description: tx.description,
       date: tx.date,
       createdAt: new Date().toISOString(),
+      accountId: tx.accountId,
       card: tx.card
     }
 

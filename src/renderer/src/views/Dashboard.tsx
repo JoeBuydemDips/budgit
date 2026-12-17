@@ -490,16 +490,24 @@ export function Dashboard({
       {/* Recent Transactions */}
       <Card>
         <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <CardTitle className="text-lg">Recent Transactions</CardTitle>
-          <Button variant="link" className="self-start px-0 sm:self-auto" onClick={onTransactions}>
-            View all transactions <ArrowRight />
-          </Button>
+          <div>
+            <CardTitle className="text-lg">Recent Transactions</CardTitle>
+            <Button variant="link" className="px-0" onClick={onTransactions}>
+              View all transactions <ArrowRight />
+            </Button>
+          </div>
+          <AddExpenseButton
+            onRequestExpense={onRequestExpense}
+            size="sm"
+            className="w-full sm:w-auto"
+          />
         </CardHeader>
         <CardContent>
           {recentTransactions.length === 0 ? (
             <div className="text-center py-8">
               <Receipt className="h-8 w-8 mx-auto mb-2 text-muted-foreground opacity-50" />
               <p className="text-muted-foreground text-sm">No transactions yet</p>
+              <AddExpenseButton onRequestExpense={onRequestExpense} size="sm" className="mt-3" />
             </div>
           ) : (
             <div className="space-y-3">

@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseQuickExpense, transactionKey } from '../src/shared/transactionEntry.ts'
+import {
+  duplicateIndex,
+  parseQuickExpense,
+  transactionKey
+} from '../src/shared/transactionEntry.ts'
 
 const now = new Date(2026, 0, 1, 0, 15)
 test('quick entry follows local dates across years and respects a selected month', () => {
@@ -30,4 +34,18 @@ test('category edits preserve duplicate identity while credits and accounts are 
   )
   for (const change of [{ amount: -20 }, { card: '4567' }, { date: '2026-01-02' }])
     assert.notEqual(transactionKey(tx), transactionKey({ ...tx, ...change }))
+})
+
+test('repeat uploads use local account identity and preserve legacy warnings', () => {
+  const row = { date: '2026-01-01', description: 'Market', amount: 35, card: '1234' }
+  const checking = { ...row, accountId: 'capital-one-checking' }
+  const credit = { ...row, accountId: 'capital-one-credit' }
+  const seen = duplicateIndex([checking])
+  assert.ok(seen.has({ ...checking, card: undefined }))
+  assert.ok(!seen.has(credit))
+  assert.ok(seen.has(row))
+  seen.add(credit)
+  assert.ok(seen.has(credit))
+  assert.ok(duplicateIndex([row]).has(checking))
+  assert.ok(!duplicateIndex([row]).has({ ...checking, card: '5678' }))
 })

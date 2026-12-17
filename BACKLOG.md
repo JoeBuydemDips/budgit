@@ -2,9 +2,9 @@
 
 ## Transactions — next priority
 
-- Verify card payment review in the packaged preview. Test a single entry, later matching credit, cross-month payment and undo. Current suggestions use descriptions, equal amounts and a seven-day window. Confirmations are manual because imported card labels are optional.
-- Add stable checking and credit account identifiers before direct bank sync. Investigate read-only Capital One linking via Plaid, consent renewal, protected token storage, and reconciliation against CSV and manual entries. Keep offline entry available.
-- Track import batches and transfer links across exports and reimports. Duplicate review now ignores category edits. Check how to reconcile manual purchases without account labels.
+- Verify card payment review in the packaged preview. Test a single entry, later matching credit, cross-month payment and undo. Test the optional Capital One checking and credit card sources in manual entry and saved CSV profiles. Known accounts constrain payment direction. Unlabeled entries still require review by amount and date. Confirm transfers manually.
+- Extend the two local Capital One account IDs to support multiple accounts and explicit mapping to provider IDs before direct bank sync. Investigate read-only Capital One linking via Plaid, consent renewal, protected token storage, and reconciliation against CSV and manual entries. Keep offline entry available.
+- Preserve local account IDs, import batches and transfer links across exports and reimports. Duplicate review now ignores category edits. Check how to reconcile manual purchases without account labels.
 - Verify one primary Add expense action per page in the packaged preview, including empty states. Budget item activity keeps a secondary shortcut naming the item. Check that merchant suggestions preserve the selected item and that assigning existing transactions stays separate.
 - Try CSV drop or file selection, profile reuse, remembered merchant corrections and duplicate selection in the packaged preview. Confirm the amount direction for checking and credit statements, including refunds and lump payments. Test month boundaries and review skipped counts.
 - Extend CSV review to edit invalid dates and amounts inline. Currently users can acknowledge and skip invalid rows or fix the source file. Add repeatable fixtures for more banks and consider remembering manual entry corrections.

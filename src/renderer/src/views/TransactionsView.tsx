@@ -1,3 +1,4 @@
+import { accountLabels } from '../../../shared/types'
 import { AddExpenseButton } from '@/components/AddExpenseButton'
 import { TransactionDialog } from '@/components/TransactionDialog'
 import { CsvImportWizard } from '@/components/CsvImportWizard'
@@ -174,6 +175,7 @@ export function TransactionsView({
       const searchLower = searchQuery.toLowerCase()
       return (
         txn.description.toLowerCase().includes(searchLower) ||
+        (txn.accountId && accountLabels[txn.accountId].toLowerCase().includes(searchLower)) ||
         (item?.name || 'Uncategorized').toLowerCase().includes(searchLower)
       )
     }
@@ -545,6 +547,11 @@ export function TransactionsView({
                             <p className="font-medium truncate">
                               {txn.description || 'Transaction'}
                             </p>
+                            {txn.accountId && (
+                              <p className="text-xs text-muted-foreground">
+                                {accountLabels[txn.accountId]}
+                              </p>
+                            )}
                             {txn.transfer ? (
                               <Badge variant="secondary">
                                 Card payment · {txn.transfer.peerId ? 'Linked' : 'Transfer'}

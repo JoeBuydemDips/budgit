@@ -1,4 +1,4 @@
-import { transactionKey } from '../shared/transactionEntry'
+import { duplicateIndex } from '../shared/transactionEntry'
 import type { ImportChoice } from '../shared/types'
 import type { PaymentDecision } from '../shared/types'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
@@ -458,6 +458,7 @@ export function registerIpcHandlers(): void {
       options?: {
         dateFormat?: DateFormatPreset
         amountSignMode?: AmountSignMode
+        accountId?: CsvImportProfile['accountId']
         paymentHandling?: PaymentRowHandling
         paymentKeywords?: string[]
         defaultItemId?: string
@@ -470,11 +471,10 @@ export function registerIpcHandlers(): void {
       try {
         const items = getItems()
         const result = parseTransactionsWithMapping(csvContent, items, mapping, options)
-        const seen = new Set(getTransactions().map(transactionKey))
+        const seen = duplicateIndex(getTransactions())
         const transactions = result.transactions.map((tx) => {
-          const key = transactionKey(tx)
-          const duplicate = seen.has(key)
-          seen.add(key)
+          const duplicate = seen.has(tx)
+          seen.add(tx)
           return { ...tx, duplicate }
         })
         return { ...result, transactions }
@@ -498,6 +498,7 @@ export function registerIpcHandlers(): void {
       options?: {
         dateFormat?: DateFormatPreset
         amountSignMode?: AmountSignMode
+        accountId?: CsvImportProfile['accountId']
         paymentHandling?: PaymentRowHandling
         paymentKeywords?: string[]
         targetMonth?: string

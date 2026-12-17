@@ -1,3 +1,4 @@
+import { accountLabels } from '../../../shared/types'
 import { useEffect, useState } from 'react'
 import { ArrowLeftRight, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ function Entry({ row }: { row: Transaction }) {
       </span>
       <span className="mt-1 block wrap-anywhere text-xs text-muted-foreground">
         {row.description || 'No description'}
+        {row.accountId && ' · ' + accountLabels[row.accountId]}
         {row.card && ' · ' + row.card}
       </span>
     </span>
@@ -109,7 +111,7 @@ export function PaymentReview({
               <p className="text-sm text-muted-foreground">
                 {matches.length
                   ? 'Select the other side only if it is the same payment.'
-                  : 'No opposite entry for this amount within ' + postingWindowDays + ' days.'}
+                  : 'No compatible entry for this amount within ' + postingWindowDays + ' days.'}
               </p>
               <div className="space-y-2">
                 {matches.map((tx) => (

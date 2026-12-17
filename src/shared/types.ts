@@ -92,7 +92,15 @@ export interface ImportChoice {
   itemId: string
   duplicate: boolean
 }
+// Local sources for one checking account and one card. No bank credentials or account numbers.
+export const accountLabels = {
+  'capital-one-checking': 'Capital One checking',
+  'capital-one-credit': 'Capital One credit card'
+} as const
+export type AccountId = keyof typeof accountLabels
+
 export interface Transaction {
+  accountId?: AccountId
   transfer?: { peerId?: string }
   paymentDismissed?: boolean
   id: string
@@ -225,6 +233,7 @@ export type PaymentRowHandling =
 
 // Saved import profile for reuse
 export interface CsvImportProfile {
+  accountId?: AccountId
   id: string
   name: string // User-friendly name: "Chase Credit Card", "Daily Bread Debit"
   mapping: ColumnMapping

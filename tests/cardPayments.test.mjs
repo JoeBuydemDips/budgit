@@ -45,3 +45,21 @@ test('review flags payment descriptions, not fees, refunds or confirmed decision
   assert.ok(!needsPaymentReview({ ...withdrawal, paymentDismissed: true }))
   assert.ok(!needsPaymentReview({ ...withdrawal, transfer: {} }))
 })
+
+test('known payment directions exclude same-account reversals and reversed account roles', () => {
+  const checking = { ...withdrawal, accountId: 'capital-one-checking' }
+  const card = { ...receipt, accountId: 'capital-one-credit' }
+  assert.ok(canPair(checking, card))
+  assert.ok(canPair(card, checking))
+  assert.ok(canPair(checking, receipt))
+  assert.ok(canPair(withdrawal, card))
+  for (const wrong of [
+    { ...card, accountId: checking.accountId },
+    { ...checking, accountId: card.accountId }
+  ]) {
+    assert.ok(!needsPaymentReview(wrong))
+    assert.ok(!canPair(wrong, wrong.amount > 0 ? receipt : withdrawal))
+  }
+  assert.ok(!canPair(checking, { ...card, accountId: checking.accountId }))
+  assert.ok(!canPair(card, { ...checking, accountId: card.accountId }))
+})

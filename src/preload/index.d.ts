@@ -152,6 +152,7 @@ interface BudgetAPI {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       defaultItemId?: string
@@ -175,6 +176,7 @@ interface BudgetAPI {
     options?: {
       dateFormat?: DateFormatPreset
       amountSignMode?: AmountSignMode
+      accountId?: CsvImportProfile['accountId']
       paymentHandling?: PaymentRowHandling
       paymentKeywords?: string[]
       targetMonth?: string

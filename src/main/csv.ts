@@ -369,6 +369,7 @@ export interface ParsedTransaction {
   amount: number
   description: string
   date: string
+  accountId?: Transaction['accountId']
   card?: string
 }
 
@@ -856,6 +857,7 @@ export function parseTransactionsWithMapping(
   options: {
     dateFormat?: DateFormatPreset
     amountSignMode?: AmountSignMode
+    accountId?: CsvImportProfile['accountId']
     paymentHandling?: PaymentRowHandling
     paymentKeywords?: string[]
     defaultItemId?: string
@@ -1012,6 +1014,7 @@ export function parseTransactionsWithMapping(
       amount,
       description,
       date: isoDate,
+      accountId: options.accountId,
       card
     })
   }

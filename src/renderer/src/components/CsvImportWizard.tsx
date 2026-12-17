@@ -1,3 +1,5 @@
+import { AccountSelect } from './AccountSelect'
+import { accountLabels } from '../../../shared/types'
 import { getBudgetDisplayItems, getBudgetCategories } from '../../../shared/budgetCategories'
 import {
   inferItemFromDescription,
@@ -107,6 +109,7 @@ export function CsvImportWizard({
     'PYMT',
     'CREDIT'
   ])
+  const [accountId, setAccountId] = useState<CsvImportProfile['accountId']>()
   const [targetMonth, setTargetMonth] = useState<string>('csv')
 
   // Preview state
@@ -156,6 +159,7 @@ export function CsvImportWizard({
     if (!open) {
       setStep('select-file')
       setCsvContent('')
+      setAccountId(undefined)
       setFileName('')
       setHeaders([])
       setPreviewRows([])
@@ -204,6 +208,8 @@ export function CsvImportWizard({
       }
 
       setCsvContent(result.content)
+      setAccountId(undefined)
+      setSelectedProfileId('')
       setFileName(result.fileName || 'unknown.csv')
 
       // Extract headers
@@ -250,6 +256,7 @@ export function CsvImportWizard({
 
   // Apply saved profile
   const applyProfile = useCallback((profile: CsvImportProfile) => {
+    setAccountId(profile.accountId)
     setMapping(profile.mapping)
     setDateFormat(profile.dateFormat)
     setAmountSignMode(profile.amountSignMode)
@@ -260,6 +267,7 @@ export function CsvImportWizard({
   // Handle profile selection
   const handleProfileSelect = async (profileId: string) => {
     setSelectedProfileId(profileId)
+    setAccountId(undefined)
     if (profileId && profileId !== 'none') {
       const profile = profiles.find((p) => p.id === profileId)
       if (profile) {
@@ -278,6 +286,7 @@ export function CsvImportWizard({
         mapping,
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords
       })
@@ -320,6 +329,7 @@ export function CsvImportWizard({
       const result = await window.api.parseWithMapping(csvContent, mapping, {
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords
       })
@@ -384,6 +394,7 @@ export function CsvImportWizard({
       const result = await window.api.importWithMapping(csvContent, mapping, {
         dateFormat,
         amountSignMode,
+        accountId,
         paymentHandling,
         paymentKeywords,
         choices,
@@ -761,6 +772,7 @@ export function CsvImportWizard({
   // Render configuration step
   const renderConfigure = () => (
     <div className="space-y-6">
+      <AccountSelect value={accountId} onChange={setAccountId} statement />
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label>Date Format</Label>
@@ -913,6 +925,7 @@ export function CsvImportWizard({
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap gap-3 rounded-xl bg-muted p-3">
         <strong>{included} selected</strong>
+        {accountId && <span>{accountLabels[accountId]}</span>}
         <span>{choices.filter((c) => c.duplicate).length} possible duplicates</span>
         <span>{choices.filter((c) => c.include && !c.itemId).length} uncategorized</span>
         <span>{skippedPayments} payments skipped</span>

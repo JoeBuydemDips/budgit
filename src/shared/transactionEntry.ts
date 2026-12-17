@@ -1,12 +1,36 @@
 import type { Transaction } from './types'
 
-export function transactionKey(tx: Pick<Transaction, 'date' | 'amount' | 'description' | 'card'>) {
+type Entry = Pick<Transaction, 'date' | 'amount' | 'description' | 'card' | 'accountId'>
+
+export function transactionKey(tx: Entry) {
   return JSON.stringify([
     tx.date.slice(0, 10),
     Math.round(tx.amount * 100),
     tx.description.trim().replace(/\s+/g, ' ').toLowerCase(),
-    tx.card?.trim().toLowerCase() || ''
+    tx.accountId || tx.card?.trim().toLowerCase() || ''
   ])
+}
+
+// Preserve possible duplicate warnings on older rows without a local account.
+export function duplicateIndex(rows: Entry[]) {
+  const known = new Set<string>()
+  const legacy = new Set<string>()
+  const all = new Set<string>()
+  const originalKey = (tx: Entry) => transactionKey({ ...tx, accountId: undefined })
+  function add(tx: Entry) {
+    all.add(originalKey(tx))
+    if (tx.accountId) known.add(transactionKey(tx))
+    else legacy.add(originalKey(tx))
+  }
+  rows.forEach(add)
+  return {
+    add,
+    has(tx: Entry) {
+      return tx.accountId
+        ? known.has(transactionKey(tx)) || legacy.has(originalKey(tx))
+        : all.has(originalKey(tx))
+    }
+  }
 }
 
 export function localDay(date: Date) {

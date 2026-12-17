@@ -16,13 +16,22 @@ export function looksLikePayment(tx: Transaction): boolean {
   )
 }
 
+// Budgit records outflows as positive. A card payment leaves checking and credits the card.
+function paymentDirection(tx: Transaction): boolean {
+  if (tx.accountId === 'capital-one-checking') return tx.amount > 0
+  if (tx.accountId === 'capital-one-credit') return tx.amount < 0
+  return true
+}
+
 export function needsPaymentReview(tx: Transaction): boolean {
-  return !tx.transfer && !tx.paymentDismissed && looksLikePayment(tx)
+  return !tx.transfer && !tx.paymentDismissed && paymentDirection(tx) && looksLikePayment(tx)
 }
 
 export function canPair(a: Transaction, b: Transaction): boolean {
   return (
     a.id !== b.id &&
+    paymentDirection(a) &&
+    paymentDirection(b) &&
     !a.transfer?.peerId &&
     !b.transfer?.peerId &&
     a.amount * b.amount < 0 &&
