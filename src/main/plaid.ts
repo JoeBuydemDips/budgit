@@ -11,6 +11,8 @@ type Activity = {
   amount: number
   date: string
   name: string
+  merchant_name?: string | null
+  personal_finance_category?: { primary: string; detailed: string } | null
   pending: boolean
   iso_currency_code: string | null
 }
@@ -137,6 +139,13 @@ export async function syncActivity(
         amount,
         date,
         name,
+        merchant_name: tx.merchant_name ?? null,
+        personal_finance_category: tx.personal_finance_category
+          ? {
+              primary: tx.personal_finance_category.primary,
+              detailed: tx.personal_finance_category.detailed
+            }
+          : null,
         pending,
         iso_currency_code
       })
@@ -215,6 +224,9 @@ export function reviewMonth(cache: BankCache, month: string, existing: Transacti
       amount: tx.amount,
       date: tx.date,
       description: tx.name,
+      merchant: tx.merchant_name ?? undefined,
+      category: tx.personal_finance_category?.primary,
+      paymentHint: tx.personal_finance_category?.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT',
       budgetMonth: month,
       itemName: 'Uncategorized'
     }

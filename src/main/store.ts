@@ -805,6 +805,10 @@ export function updateTransaction(
   if (oldTransaction.transfer || 'transfer' in updates || 'paymentDismissed' in updates)
     throw new Error('Undo the transfer before editing.')
   const updated = { ...oldTransaction, ...updates }
+  if (updated.description !== oldTransaction.description) {
+    delete updated.merchant
+    delete updated.paymentHint
+  }
   transactions[index] = updated
   store.set('transactions', transactions)
 
@@ -1240,6 +1244,8 @@ export function importTransactions(
     description: string
     date: string
     bankRef?: string
+    merchant?: string
+    paymentHint?: boolean
     accountId?: Transaction['accountId']
     card?: string
   }>,
@@ -1283,6 +1289,8 @@ export function importTransactions(
       date: tx.date,
       createdAt: new Date().toISOString(),
       bankRef: tx.bankRef,
+      merchant: tx.merchant,
+      paymentHint: tx.paymentHint,
       accountId: tx.accountId,
       card: tx.card
     }

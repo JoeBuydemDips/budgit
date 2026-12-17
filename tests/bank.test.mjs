@@ -4,10 +4,16 @@ import { registerHooks } from 'node:module'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    return next(specifier === '../shared/transactionEntry' ? specifier + '.ts' : specifier, context)
+    return next(
+      ['../shared/transactionEntry', './categoryInference', './cardPayments'].includes(specifier)
+        ? specifier + '.ts'
+        : specifier,
+      context
+    )
   }
 })
 const { readMonth, syncActivity, reviewMonth } = await import('../src/main/plaid.ts')
+const { bankKind, suggestItem, displayMerchant } = await import('../src/shared/bankReview.ts')
 hooks.deregister()
 const checking = { account_id: 'a', subtype: 'checking' }
 const card = { account_id: 'b', subtype: 'credit card' }
@@ -181,4 +187,38 @@ test('extra linked accounts require a choice, retain stable IDs and replay histo
     ['one']
   )
   assert.equal(switched.cursor, 'saved')
+})
+
+test('bank review preserves ambiguous credits and distinguishes payment direction and fees', () => {
+  const tx = { accountId: 'capital-one-checking', amount: -500, description: 'United Airlines' }
+  assert.equal(bankKind(tx), 'credit')
+  assert.equal(bankKind({ ...tx, description: 'Airline refund' }), 'refund')
+  assert.equal(bankKind({ ...tx, description: 'Payroll' }), 'income')
+  assert.equal(bankKind({ ...tx, category: 'TRANSFER_IN' }), 'transfer')
+  assert.equal(bankKind({ ...tx, description: 'Capital One payment', amount: 350 }), 'payment')
+  assert.equal(bankKind({ ...tx, accountId: 'capital-one-credit', paymentHint: true }), 'payment')
+  assert.equal(
+    bankKind({ ...tx, description: 'Capital One interest fee', amount: 8, paymentHint: true }),
+    'expense'
+  )
+})
+test('merchant cleanup, budget suggestions and remembered choices leave the original intact', () => {
+  const tx = {
+    description: 'Uber 063015 SF**POOL**',
+    amount: 5.4,
+    accountId: 'capital-one-checking'
+  }
+  const items = [
+    { id: 'rides', name: 'Transportation' },
+    { id: 'food', name: 'Dining Out' }
+  ]
+  assert.equal(displayMerchant(tx), 'Uber Pool')
+  assert.equal(suggestItem(tx, items, []), 'rides')
+  assert.equal(suggestItem({ ...tx, merchant: 'Uber Eats' }, items, []), 'food')
+  assert.equal(suggestItem({ ...tx, description: 'Starbucks' }, items, []), 'food')
+  assert.equal(suggestItem(tx, items, [{ merchantName: 'Uber Pool', itemId: 'food' }]), 'food')
+  assert.equal(suggestItem(tx, [], []), '')
+  assert.equal(suggestItem({ ...tx, amount: -5 }, items, []), '')
+  assert.equal(suggestItem({ ...tx, paymentHint: true }, items, []), '')
+  assert.equal(tx.description, 'Uber 063015 SF**POOL**')
 })

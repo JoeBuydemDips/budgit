@@ -176,6 +176,7 @@ export function TransactionsView({
       const searchLower = searchQuery.toLowerCase()
       return (
         txn.description.toLowerCase().includes(searchLower) ||
+        txn.merchant?.toLowerCase().includes(searchLower) ||
         (txn.accountId && accountLabels[txn.accountId].toLowerCase().includes(searchLower)) ||
         (item?.name || 'Uncategorized').toLowerCase().includes(searchLower)
       )
@@ -546,8 +547,8 @@ export function TransactionsView({
                           />
                           {/* Description & Item */}
                           <div className="flex-1 min-w-0">
-                            <p className="font-medium truncate">
-                              {txn.description || 'Transaction'}
+                            <p className="font-medium truncate" title={txn.description}>
+                              {txn.merchant || txn.description || 'Transaction'}
                             </p>
                             {txn.accountId && (
                               <p className="text-xs text-muted-foreground">

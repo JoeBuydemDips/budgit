@@ -8,9 +8,13 @@ export type BankRequest =
   | { action: 'automatic'; enabled: boolean }
   | { action: 'accounts' }
   | { action: 'preview'; month: string; accounts?: string[] }
-  | { action: 'save'; batch: string; indices: number[] }
+  | { action: 'save'; batch: string; indices: number[]; itemIds: string[] }
 
+export type BankKind = 'expense' | 'credit' | 'income' | 'refund' | 'payment' | 'transfer'
 export interface BankRow {
+  merchant?: string
+  category?: string
+  paymentHint?: boolean
   date: string
   description: string
   accountId: AccountId
@@ -34,7 +38,8 @@ export interface BankState {
   imported?: number
   preview?: {
     batch: string
-    rows: BankRow[]
+    items: { id: string; name: string }[]
+    rows: (BankRow & { suggestion: string })[]
     pending: number
     changed: number
     accounts: AccountId[]

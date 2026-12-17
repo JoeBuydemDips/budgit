@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Landmark } from 'lucide-react'
 import type { BankRequest, BankState } from '../../../shared/bank'
-import { accountLabels } from '../../../shared/types'
+import { BankReview } from './BankReview'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -10,7 +10,7 @@ import {
   DialogTitle,
   DialogDescription
 } from '@/components/ui/dialog'
-import { formatCurrency, formatMonth, parseMonthKey } from '@/lib/utils'
+import { formatMonth, parseMonthKey } from '@/lib/utils'
 
 export function BankSync({ month, onRefresh }: { month: string; onRefresh: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
@@ -19,7 +19,6 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [accounts, setAccounts] = useState<string[]>([])
-  const [selection, setSelection] = useState<number[]>([])
   async function run(req: BankRequest) {
     setBusy(true)
     setError('')
@@ -28,7 +27,6 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
       const next = await window.api.bank(req)
       setState(next)
       setAccounts(next.options?.filter((o) => o.selected).map((o) => o.key) ?? [])
-      setSelection(next.preview?.rows.flatMap((row, i) => (row.duplicate ? [] : [i])) ?? [])
       if (next.imported !== undefined) await onRefresh()
     } catch {
       setError('Open the packaged app to use bank sync.')
@@ -50,12 +48,6 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
   }, [open, state])
   const preview = state?.preview
   const sandbox = state?.mode === 'sandbox'
-  const label = (id: keyof typeof accountLabels) =>
-    sandbox
-      ? id === 'capital-one-credit'
-        ? 'Test credit card'
-        : 'Test checking'
-      : accountLabels[id]
   return (
     <>
       <Button
@@ -78,12 +70,12 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
           }
         }}
       >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Bank sync {state && (sandbox ? '· Sandbox' : '· Live')}</DialogTitle>
             <DialogDescription>
               {sandbox
-                ? 'Test with simulated accounts. These rows cannot be saved to your budget.'
+                ? 'Simulated accounts · Nothing is saved to your budget.'
                 : 'Review posted activity for ' +
                   formatMonth(parseMonthKey(month)) +
                   '. Only selected rows are added.'}
@@ -126,34 +118,59 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
           )}
           {state?.connected && state.configured && !state.linking && (
             <>
-              <div className="rounded-xl bg-muted p-3 text-sm">
-                <p className="font-medium">
-                  {state.checking
-                    ? 'Checking for activity…'
-                    : state.health === 'choose'
-                      ? 'Choose accounts to continue'
-                      : state.health === 'renew'
-                        ? 'Renew access to continue'
-                        : state.health === 'attention'
-                          ? 'Last check failed'
-                          : state.health === 'ready'
-                            ? 'Connected'
-                            : 'Connected · Awaiting first check'}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {state.lastSync
-                    ? 'Last successful sync · ' + new Date(state.lastSync).toLocaleString()
-                    : 'No completed sync yet'}
-                </p>
-                <label className="mt-3 flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={state.automatic}
+              <div className="flex flex-wrap gap-3 items-center justify-between">
+                <div className="text-sm">
+                  <p className="flex items-center gap-2 font-medium">
+                    <span
+                      className={
+                        state.health === 'ready'
+                          ? 'size-2 rounded-full bg-emerald-500'
+                          : 'size-2 rounded-full bg-amber-500'
+                      }
+                    />
+                    {state.checking
+                      ? 'Checking activity…'
+                      : state.health === 'choose'
+                        ? 'Choose accounts to continue'
+                        : state.health === 'renew'
+                          ? 'Renew access to continue'
+                          : state.health === 'attention'
+                            ? 'Last check failed'
+                            : 'Connected'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {state.lastSync
+                      ? 'Last sync · ' +
+                        new Date(state.lastSync).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit'
+                        })
+                      : 'No completed sync yet'}
+                    {state.automatic ? ' · Hourly' : ''}
+                  </p>
+                </div>
+                {!state.options && (
+                  <Button
                     disabled={busy || state.checking}
-                    onChange={(e) => run({ action: 'automatic', enabled: e.target.checked })}
-                  />
-                  Check hourly while Budgit is open
-                </label>
+                    onClick={() =>
+                      run(
+                        state.health === 'choose'
+                          ? { action: 'accounts' }
+                          : state.health === 'renew'
+                            ? { action: 'renew' }
+                            : { action: 'preview', month }
+                      )
+                    }
+                  >
+                    {state.health === 'choose'
+                      ? 'Choose accounts'
+                      : state.health === 'renew'
+                        ? 'Renew access'
+                        : 'Check ' + formatMonth(parseMonthKey(month))}
+                  </Button>
+                )}
               </div>
               {state.options ? (
                 <div className="space-y-4">
@@ -208,125 +225,72 @@ export function BankSync({ month, onRefresh }: { month: string; onRefresh: () =>
                     </Button>
                   </div>
                 </div>
-              ) : (
-                <div className="flex flex-wrap gap-2 justify-between">
-                  <Button
-                    disabled={busy || state.checking}
-                    onClick={() => run({ action: 'preview', month })}
-                  >
-                    Check {formatMonth(parseMonthKey(month))}
-                  </Button>
-                  <Button
-                    disabled={busy || state.checking}
-                    variant="outline"
-                    onClick={() => run({ action: 'renew' })}
-                  >
-                    Renew access
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={busy || state.checking}
-                    onClick={() => setConfirm(!confirm)}
-                  >
-                    {confirm ? 'Cancel' : 'Disconnect'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="px-0"
-                    variant="link"
-                    disabled={busy || state.checking}
-                    onClick={() => run({ action: 'accounts' })}
-                  >
-                    Choose accounts
-                  </Button>
-                </div>
-              )}
-              {confirm && (
-                <div className="text-sm space-y-2">
-                  <p>
-                    Revoke Plaid access? Imported rows stay in Budgit. Disconnecting does not
-                    restore a Trial slot. Use Renew access to keep your connection.
-                  </p>
-                  <Button
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => run({ action: 'disconnect' })}
-                  >
-                    Revoke access
-                  </Button>
-                </div>
-              )}
+              ) : null}
               {preview && (
-                <>
-                  <p className="text-sm">
-                    {preview.accounts.map(label).join(' · ')}
-                    <br />
-                    {preview.rows.length} new · {preview.pending} pending excluded ·{' '}
-                    {preview.rows.filter((r) => r.duplicate).length} possible duplicates
-                  </p>
-                  {preview.changed > 0 && (
-                    <p role="alert">
-                      {preview.changed} saved entries changed or were removed at the bank. Review
-                      them manually in Transactions.
-                    </p>
+                <BankReview
+                  key={preview.batch}
+                  preview={preview}
+                  sandbox={sandbox}
+                  busy={busy}
+                  run={run}
+                />
+              )}
+              {!state.options && (
+                <details className="border-t pt-3 text-sm">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    Manage connection
+                  </summary>
+                  <label className="mt-3 flex gap-2">
+                    <input
+                      type="checkbox"
+                      checked={state.automatic}
+                      disabled={busy || state.checking}
+                      onChange={(e) => run({ action: 'automatic', enabled: e.target.checked })}
+                    />
+                    Check hourly while Budgit is open
+                  </label>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busy || state.checking}
+                      variant="outline"
+                      onClick={() => run({ action: 'accounts' })}
+                    >
+                      Choose accounts
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busy || state.checking}
+                      variant="outline"
+                      onClick={() => run({ action: 'renew' })}
+                    >
+                      Renew access
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy || state.checking}
+                      onClick={() => setConfirm(!confirm)}
+                    >
+                      {confirm ? 'Cancel' : 'Disconnect'}
+                    </Button>
+                  </div>
+                  {confirm && (
+                    <div className="text-sm space-y-2">
+                      <p>
+                        Revoke Plaid access? Imported rows stay in Budgit. Disconnecting does not
+                        restore a Trial slot. Use Renew access to keep your connection.
+                      </p>
+                      <Button
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() => run({ action: 'disconnect' })}
+                      >
+                        Revoke access
+                      </Button>
+                    </div>
                   )}
-                  {preview.rows.length === 0 ? (
-                    <p className="text-sm">
-                      No new posted activity available. A new connection may need a few minutes.
-                    </p>
-                  ) : (
-                    <>
-                      <div className="max-h-64 overflow-y-auto divide-y">
-                        {preview.rows.map((row, i) => (
-                          <label key={i} className="flex gap-3 items-center py-3 text-sm">
-                            {!sandbox && (
-                              <input
-                                type="checkbox"
-                                disabled={busy}
-                                checked={selection.includes(i)}
-                                onChange={(e) =>
-                                  setSelection(
-                                    e.target.checked
-                                      ? [...selection, i]
-                                      : selection.filter((x) => x !== i)
-                                  )
-                                }
-                              />
-                            )}
-                            <span className="flex-1 min-w-0 break-words">
-                              {row.description}
-                              <span className="block text-xs text-muted-foreground">
-                                {row.date} · {label(row.accountId)}
-                              </span>
-                              {row.duplicate && (
-                                <span className="text-xs text-amber-600">Possible duplicate</span>
-                              )}
-                            </span>
-                            <span className="tabular-nums">
-                              {formatCurrency(Math.abs(row.amount))} {row.amount > 0 ? 'out' : 'in'}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                      {!sandbox && (
-                        <>
-                          <p className="text-sm text-muted-foreground">
-                            New rows start uncategorized. Check possible duplicates before selecting
-                            them. Review card payments after import.
-                          </p>
-                          <Button
-                            disabled={busy || !selection.length}
-                            onClick={() =>
-                              run({ action: 'save', batch: preview.batch, indices: selection })
-                            }
-                          >
-                            Import {selection.length} selected
-                          </Button>
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
+                </details>
               )}
               {state.imported !== undefined && (
                 <p role="status">{state.imported} imported. Review payments in Transactions.</p>

@@ -1,4 +1,4 @@
-import { BudgetItem, LearnedItemMapping } from './types'
+import type { BudgetItem, LearnedItemMapping } from './types'
 
 // Merchant name to item ID mappings
 const MERCHANT_ITEMS: Record<string, string> = {

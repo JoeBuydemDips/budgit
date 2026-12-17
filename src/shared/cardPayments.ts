@@ -3,9 +3,10 @@ import type { Transaction } from './types'
 export const postingWindowDays = 7
 
 // Hints only. A bank name alone could also be an ordinary purchase or fee.
-export function looksLikePayment(tx: Transaction): boolean {
+export function looksLikePayment(tx: Pick<Transaction, 'description' | 'paymentHint'>): boolean {
   const text = tx.description
   if (/\b(interest|fee|fees|refund|reversal|cashback|rewards?)\b/i.test(text)) return false
+  if (tx.paymentHint) return true
   const bank = /\b(capital\s*one|cap\s*one|cap1)\b/i.test(text)
   const payment = /\b(payment|pymt|pmt|autopay|epay)\b/i.test(text)
   return (
@@ -17,13 +18,18 @@ export function looksLikePayment(tx: Transaction): boolean {
 }
 
 // Budgit records outflows as positive. A card payment leaves checking and credits the card.
-function paymentDirection(tx: Transaction): boolean {
+function paymentDirection(tx: Pick<Transaction, 'amount' | 'accountId'>): boolean {
   if (tx.accountId === 'capital-one-checking') return tx.amount > 0
   if (tx.accountId === 'capital-one-credit') return tx.amount < 0
   return true
 }
 
-export function needsPaymentReview(tx: Transaction): boolean {
+export function needsPaymentReview(
+  tx: Pick<
+    Transaction,
+    'amount' | 'accountId' | 'description' | 'transfer' | 'paymentDismissed' | 'paymentHint'
+  >
+): boolean {
   return !tx.transfer && !tx.paymentDismissed && paymentDirection(tx) && looksLikePayment(tx)
 }
 

@@ -13,7 +13,28 @@ import {
   type BankCache,
   type Post
 } from './plaid'
-import { getTransactions, importTransactions } from './store'
+import { suggestItem, displayMerchant } from '../shared/bankReview'
+import { getBudgetCategories, getBudgetDisplayItems } from '../shared/budgetCategories'
+import {
+  getBudgetByMonth,
+  getItems,
+  getLearnedMappings,
+  getTransactions,
+  importTransactions
+} from './store'
+
+function reviewItems(month: string, live: boolean) {
+  const budget = getBudgetByMonth(month)
+  const items = getBudgetDisplayItems(budget, getItems())
+  const active = new Set(
+    getBudgetCategories(budget, items)
+      .filter((g) => !g.archived)
+      .flatMap((g) => g.itemIds)
+  )
+  return items.filter(
+    (item) => item.name !== 'Uncategorized' && (active.has(item.id) || (!budget && !live))
+  )
+}
 
 export function registerBank() {
   const dir = app.getPath('userData')
@@ -275,6 +296,8 @@ export function registerBank() {
       await sync(req.accounts)
       if (!cache) throw new BankError('No activity available.')
       const data = reviewMonth(cache, req.month, getTransactions())
+      const items = reviewItems(req.month, live)
+      const learned = getLearnedMappings()
       const batch = randomUUID()
       review = { ...data, batch }
       return {
@@ -282,13 +305,21 @@ export function registerBank() {
         preview: {
           ...data,
           batch,
-          rows: data.rows.map(({ amount, description, accountId, date, duplicate }) => ({
-            amount,
-            description,
-            accountId,
-            date,
-            duplicate
-          }))
+          items: items.map(({ id, name }) => ({ id, name })),
+          rows: data.rows.map((row) => {
+            const { amount, description, accountId, date, duplicate, category, paymentHint } = row
+            return {
+              merchant: displayMerchant(row),
+              category,
+              paymentHint,
+              suggestion: suggestItem(row, items, learned),
+              amount,
+              description,
+              accountId,
+              date,
+              duplicate
+            }
+          })
         }
       }
     } else if (
@@ -299,15 +330,23 @@ export function registerBank() {
       req.batch === review.batch
     ) {
       const selected = new Set(req.indices)
-      const rows = review.rows.filter((_, i) => selected.has(i))
+      const active = new Set(reviewItems(review.rows[0]?.budgetMonth ?? '', live).map((i) => i.id))
+      if (
+        !Array.isArray(req.itemIds) ||
+        req.itemIds.length !== review.rows.length ||
+        req.itemIds.some((id) => typeof id !== 'string' || (id && !active.has(id)))
+      )
+        throw new BankError('Budget items changed. Check the month again.')
+      const choices = review.rows.flatMap((row, i) =>
+        selected.has(i) ? [{ include: true, itemId: req.itemIds[i], duplicate: row.duplicate }] : []
+      )
+      const rows = review.rows
+        .filter((_, i) => selected.has(i))
+        .map((row) => ({ ...row, merchant: displayMerchant(row) }))
       if (!rows.length || rows.length !== selected.size)
         throw new BankError('Review the selection again.')
       review = undefined
-      const result = importTransactions(
-        rows,
-        undefined,
-        rows.map((row) => ({ include: true, itemId: '', duplicate: row.duplicate }))
-      )
+      const result = importTransactions(rows, undefined, choices)
       return { ...state(), imported: result.imported }
     } else throw new BankError('Reopen bank sync to refresh your connection.')
     return state()

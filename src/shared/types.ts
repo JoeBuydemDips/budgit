@@ -101,6 +101,8 @@ export type AccountId = keyof typeof accountLabels
 
 export interface Transaction {
   bankRef?: string
+  paymentHint?: boolean
+  merchant?: string
   accountId?: AccountId
   transfer?: { peerId?: string }
   paymentDismissed?: boolean
