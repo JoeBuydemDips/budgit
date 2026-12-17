@@ -1,3 +1,5 @@
+import { rememberIcon } from '@/lib/categoryIcons'
+import { CategoryAppearance } from '@/components/CategoryAppearance'
 import { forwardRef, Fragment, useState, type ReactNode } from 'react'
 import { Plus, ChevronDown, Receipt, ListTree, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -61,6 +63,9 @@ import type {
 } from '../../../shared/types'
 
 interface BudgetViewProps {
+  initialGroups?: Record<string, boolean>
+  onGroupToggle: (id: string, open: boolean) => void
+  focusItem?: string
   budget: BudgetWithComputed | null
   items: BudgetItem[]
   transactions: Transaction[]
@@ -86,6 +91,9 @@ interface BudgetViewProps {
 }
 
 export function BudgetView({
+  initialGroups,
+  onGroupToggle,
+  focusItem,
   budget,
   items,
   transactions,
@@ -113,20 +121,27 @@ export function BudgetView({
   const [quickAddDescription, setQuickAddDescription] = useState('')
   const [quickAddDate, setQuickAddDate] = useState(new Date().toISOString().split('T')[0])
   const [quickAddItemId, setQuickAddItemId] = useState('')
-  const [selectedItem, setSelectedItem] = useState<string | null>(null)
+  const [selectedItem, setSelectedItem] = useState<string | null>(focusItem ?? null)
   const [newItemName, setNewItemName] = useState('')
   const [newItemCategory, setNewItemCategory] = useState('')
   const [showCategories, setShowCategories] = useState(false)
   const [savingItem, setSavingItem] = useState(false)
   const [itemError, setItemError] = useState('')
   const [panelError, setPanelError] = useState('')
-  const [categoryDraft, setCategoryDraft] = useState<{ name: string; color: string }>()
+  const [categoryDraft, setCategoryDraft] = useState<{
+    name: string
+    color: string
+    icon?: string
+  }>()
   const [addingCategory, setAddingCategory] = useState(false)
   const [newIncome, setNewIncome] = useState('')
   const [newIncomeName, setNewIncomeName] = useState('')
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    INCOME: true,
-    NEEDS: true
+  // Dashboard shortcuts and item edits open groups only for this visit.
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
+    const focusedGroup =
+      focusItem &&
+      getBudgetCategories(budget, items).find((group) => group.itemIds.includes(focusItem))
+    return { INCOME: true, ...initialGroups, ...(focusedGroup ? { [focusedGroup.id]: true } : {}) }
   })
 
   // DnD Kit sensors for drag and drop
@@ -143,8 +158,9 @@ export function BudgetView({
     })
   )
 
-  const toggleGroup = (type: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [type]: !prev[type] }))
+  const toggleGroup = (id: string, open: boolean) => {
+    setExpandedGroups((prev) => ({ ...prev, [id]: open }))
+    onGroupToggle(id, open)
   }
 
   const applyPanelChange = async (change: () => Promise<void>) => {
@@ -304,6 +320,7 @@ export function BudgetView({
     setAddingCategory(true)
     await applyPanelChange(async () => {
       await onChangeCategory({ type: 'add', ...categoryDraft })
+      rememberIcon(categoryDraft.icon)
       setCategoryDraft(undefined)
     })
     setAddingCategory(false)
@@ -397,7 +414,10 @@ export function BudgetView({
 
   const renderCategory = (group: (typeof groupedItems)[number], handle?: ReactNode) => (
     <Card>
-      <Collapsible open={expandedGroups[group.id]} onOpenChange={() => toggleGroup(group.id)}>
+      <Collapsible
+        open={expandedGroups[group.id] ?? false}
+        onOpenChange={(open) => toggleGroup(group.id, open)}
+      >
         <CardHeader className={cn(rowGrid, 'space-y-0 p-3')}>
           <div className="flex min-w-0 items-center gap-1">
             {handle}
@@ -408,27 +428,20 @@ export function BudgetView({
               <span className="min-w-0 truncate text-sm font-medium">{group.name}</span>
             ) : (
               <>
-                <label
-                  className="relative grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent focus-within:outline-2 focus-within:outline-ring"
-                  title={`Change color for ${group.name}`}
-                >
-                  <span
-                    className="size-4 rounded-full ring-1 ring-border"
-                    style={{ backgroundColor: group.color }}
-                  />
-                  <input
-                    type="color"
-                    aria-label={`Change color for ${group.name}`}
-                    className="absolute inset-0 size-full cursor-pointer opacity-0"
-                    value={group.color}
-                    onChange={(event) => {
-                      const color = event.target.value
-                      void applyPanelChange(() =>
-                        onChangeCategory({ type: 'edit', categoryId: group.id, color })
-                      )
-                    }}
-                  />
-                </label>
+                <CategoryAppearance
+                  name={group.name}
+                  color={group.color}
+                  icon={group.icon}
+                  onApply={async ({ icon, color }) => {
+                    await onChangeCategory({
+                      type: 'edit',
+                      categoryId: group.id,
+                      color,
+                      icon: icon ?? null
+                    })
+                    if (icon !== group.icon) rememberIcon(icon)
+                  }}
+                />
                 <BudgetInlineField
                   className="flex-1"
                   label={`Edit category name for ${group.name}`}
@@ -484,7 +497,10 @@ export function BudgetView({
                     >
                       {(itemHandle) => (
                         <>
-                          <div className={cn(rowGrid, 'border-t px-3 py-1.5')}>
+                          <div
+                            ref={focusItem === item.id ? focusRow : undefined}
+                            className={cn(rowGrid, 'border-t px-3 py-1.5')}
+                          >
                             <div className="flex min-w-0 items-center gap-1">
                               {itemHandle}
                               <BudgetInlineField
@@ -660,7 +676,10 @@ export function BudgetView({
         {/* Scrollable Content */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4 pt-4 md:px-8 md:pb-8">
           <Card>
-            <Collapsible open={expandedGroups.INCOME} onOpenChange={() => toggleGroup('INCOME')}>
+            <Collapsible
+              open={expandedGroups.INCOME}
+              onOpenChange={(open) => toggleGroup('INCOME', open)}
+            >
               <CardHeader className={cn(rowGrid, 'space-y-0 p-3')}>
                 <div className="flex min-w-0 items-center gap-1">
                   <CollapsibleTrigger asChild>
@@ -796,15 +815,10 @@ export function BudgetView({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="inline-new-category-color">Color</Label>
-                  <Input
-                    id="inline-new-category-color"
-                    type="color"
-                    className="w-14 p-1"
-                    value={categoryDraft.color}
-                    onChange={(event) =>
-                      setCategoryDraft({ ...categoryDraft, color: event.target.value })
-                    }
+                  <span className="text-xs font-medium">Style</span>
+                  <CategoryAppearance
+                    {...categoryDraft}
+                    onApply={(style) => setCategoryDraft({ ...categoryDraft, ...style })}
                   />
                 </div>
                 <Button
@@ -1097,4 +1111,8 @@ function RowTotal({ label, value }: { label: string; value: number }) {
       </p>
     </div>
   )
+}
+
+function focusRow(row: HTMLDivElement | null): void {
+  row?.scrollIntoView({ block: 'center' })
 }

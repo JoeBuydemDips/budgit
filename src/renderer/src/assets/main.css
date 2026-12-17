@@ -201,3 +201,18 @@
 .animate-collapse-up {
   animation: collapse-up 0.2s ease-out;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .category-breakdown::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 180ms ease,
+      content-visibility 180ms allow-discrete;
+  }
+
+  .category-breakdown[open]::details-content {
+    block-size: auto;
+  }
+}

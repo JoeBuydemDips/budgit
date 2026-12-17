@@ -38,12 +38,13 @@ export interface BudgetCategory {
   name: string
   color: string
   itemIds: string[]
+  icon?: string // Absent means choose automatically from the category name
   archived?: boolean
 }
 
 export type BudgetCategoryChange =
-  | { type: 'add'; name: string; color: string }
-  | { type: 'edit'; categoryId: string; name?: string; color?: string }
+  | { type: 'add'; name: string; color: string; icon?: string }
+  | { type: 'edit'; categoryId: string; name?: string; color?: string; icon?: string | null }
   | { type: 'archive' | 'restore'; categoryId: string }
   | { type: 'reorder'; categoryId: string; direction: -1 | 1 }
   | { type: 'reorder-categories'; categoryIds: string[] }

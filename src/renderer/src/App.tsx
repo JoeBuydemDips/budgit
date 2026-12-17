@@ -32,6 +32,10 @@ const VIEW_TITLES: Record<ViewType, string> = {
 }
 
 function App(): React.JSX.Element {
+  const [focusItem, setFocusItem] = useState<{ month: string; id: string }>()
+  const [groupPreferences, setGroupPreferences] = useState<Record<string, Record<string, boolean>>>(
+    {}
+  )
   const [currentView, setCurrentView] = useState<ViewType>('dashboard')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [showBudgetManager, setShowBudgetManager] = useState(false)
@@ -163,7 +167,10 @@ function App(): React.JSX.Element {
       <div className="flex h-screen overflow-hidden">
         <Navigation
           currentView={currentView}
-          onViewChange={setCurrentView}
+          onViewChange={(view) => {
+            setFocusItem(undefined)
+            setCurrentView(view)
+          }}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
           onOpenBudgets={() => setShowBudgetManager(true)}
@@ -187,6 +194,14 @@ function App(): React.JSX.Element {
             <main className="min-h-0 flex-1 overflow-hidden pb-16 md:pb-0">
               {currentView === 'budget' ? (
                 <BudgetView
+                  initialGroups={groupPreferences[currentMonth]}
+                  onGroupToggle={(id, open) => {
+                    setGroupPreferences((previous) => ({
+                      ...previous,
+                      [currentMonth]: { ...previous[currentMonth], [id]: open }
+                    }))
+                  }}
+                  focusItem={focusItem?.month === currentMonth ? focusItem.id : undefined}
                   key={currentMonth}
                   budget={budget}
                   uncategorizedId={uncategorizedId}
@@ -218,13 +233,23 @@ function App(): React.JSX.Element {
                 <div className="container mx-auto h-full max-w-7xl space-y-8 overflow-y-auto p-4 md:p-8">
                   {currentView === 'dashboard' && (
                     <Dashboard
+                      key={currentMonth}
+                      budgets={budgets}
+                      onReviewItem={(id) => {
+                        setFocusItem({ month: currentMonth, id })
+                        setCurrentView('budget')
+                      }}
+                      onTransactions={() => setCurrentView('transactions')}
                       budget={budget}
                       items={monthItems}
                       transactions={transactions}
                       loading={budgetLoading}
                       currentMonth={currentMonth}
                       hasAnyBudgets={budgetsLoading ? null : budgets.length > 0}
-                      onNavigateToBudget={() => setCurrentView('budget')}
+                      onNavigateToBudget={() => {
+                        setFocusItem(undefined)
+                        setCurrentView('budget')
+                      }}
                       onAddTransaction={handleAddTransaction}
                     />
                   )}
