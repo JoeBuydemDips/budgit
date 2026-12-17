@@ -320,7 +320,7 @@ export function registerBank() {
       unlinkSync(file)
       cache = undefined
       cacheFile.clear()
-      update({ automatic: false, link: undefined, health: 'idle' })
+      update({ automatic: false, link: undefined, health: 'idle', reviewItems: undefined })
     } else if (req.action === 'accounts' && existsSync(file)) {
       review = undefined
       await sync('choose')
@@ -349,7 +349,20 @@ export function registerBank() {
           JSON.stringify(current.changes) !== JSON.stringify(review.changes)
         )
           throw new BankError('Activity changed. Reopen the review.')
-        if (req.decision === 'ignore' || req.decision === 'restore') {
+        if (req.decision === 'category') {
+          const row = review.rows[req.index]
+          if (
+            !row ||
+            row.ignored ||
+            bankKind(row) !== 'expense' ||
+            typeof req.itemId !== 'string' ||
+            (req.itemId !== '' && !reviewItems(month, live).some((item) => item.id === req.itemId))
+          )
+            throw new BankError(
+              'Category unavailable. Reopen the review and choose an active budget item.'
+            )
+          update({ reviewItems: { ...config.reviewItems, [row.bankRef]: req.itemId } })
+        } else if (req.decision === 'ignore' || req.decision === 'restore') {
           const row = review.rows[req.index]
           if (!row || row.ignored !== (req.decision === 'restore'))
             throw new BankError('Review the selection again.')
@@ -376,14 +389,17 @@ export function registerBank() {
               status: change.status
             }
         } else throw new BankError('Invalid decision.')
-        if (live) saveBankDecisions(next)
-        else update({ sandboxDecisions: next })
+        if (req.decision !== 'category') {
+          if (live) saveBankDecisions(next)
+          else update({ sandboxDecisions: next })
+        }
       }
       if (!cache) throw new BankError('No activity available.')
       const existing = getTransactions()
       const data = reviewMonth(cache, month, existing, decisions())
       const items = reviewItems(month, live)
       const learned = getLearnedMappings()
+      const activeItems = new Set(items.map((item) => item.id))
       review = { ...data, batch, month }
       reviewStarted = Date.now()
       return {
@@ -433,6 +449,12 @@ export function registerBank() {
               category,
               paymentHint,
               suggestion: suggestItem(row, items, learned),
+              savedItemId:
+                bankKind(row) === 'expense' && config.reviewItems?.[row.bankRef] !== undefined
+                  ? activeItems.has(config.reviewItems[row.bankRef])
+                    ? config.reviewItems[row.bankRef]
+                    : ''
+                  : undefined,
               amount,
               description,
               accountId,

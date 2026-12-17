@@ -23,6 +23,8 @@ Budgit encrypts credentials, connection tokens, and cached activity using Electr
 
 ## Review decisions
 
+Changing an expense category in review saves that choice immediately for the individual bank transaction. Reopening review, restarting and syncing retain the choice. Sandbox and Live use separate encrypted settings. The choice does not affect your budget before import or create a merchant rule. If the chosen item becomes unavailable, select another active item. Disconnect clears these review choices.
+
 - Uncheck an entry to leave it for later. Expand its description and choose **Ignore** to exclude it from the monthly queue and future checks. Expand **Ignored** and select **Restore** to return it to review. Restore never imports automatically. Sandbox stores its own decisions separately.
 - Deleting a linked transaction also ignores its bank entry. Restoring a posted entry returns the bank data to review. It cannot recover local edits or links. This applies to deletions made after the update.
 - When a saved transaction differs, compare the date, amount and status in **Bank changes**. Choose **Keep my entry** to acknowledge the bank version without changing your budget. Use **Resolved → Reopen** to revisit a saved entry. Edit the transaction in Transactions to change your records.

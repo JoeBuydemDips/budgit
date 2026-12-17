@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { BankError, type BankCache } from './plaid'
 
 export interface BankSettings {
+  // Encrypted per-environment review choices, keyed by hashed bank transaction ID.
+  reviewItems?: Record<string, string>
   sandboxDecisions?: import('../shared/bank').BankDecisions
   user: string
   credentials?: { client_id: string; secret: string }

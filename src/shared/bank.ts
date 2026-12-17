@@ -20,6 +20,7 @@ export type BankChange = {
 }
 
 export type BankRequest =
+  | { action: 'decide'; batch: string; index: number; decision: 'category'; itemId: string }
   | {
       action: 'decide'
       batch: string
@@ -82,7 +83,11 @@ export interface BankState {
   preview?: {
     batch: string
     items: { id: string; name: string }[]
-    rows: (BankRow & { suggestion: string; candidates?: { id: string; description: string }[] })[]
+    rows: (BankRow & {
+      suggestion: string
+      savedItemId?: string
+      candidates?: { id: string; description: string }[]
+    })[]
     pending: number
     changes?: BankChange[]
     changed: number

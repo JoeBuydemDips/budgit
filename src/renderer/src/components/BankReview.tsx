@@ -90,7 +90,7 @@ export function BankReview({
   run: (req: BankRequest) => void
 }) {
   const { rows, items } = preview
-  const [itemIds, setItems] = useState(() => rows.map((row) => row.suggestion))
+  const itemIds = rows.map((row) => row.savedItemId ?? row.suggestion)
   const [selected, setSelected] = useState(() =>
     rows.map((row) => !row.duplicate && !row.previous && !row.ignored)
   )
@@ -375,7 +375,13 @@ export function BankReview({
                             value={itemIds[i]}
                             disabled={busy || !!matches[i] || !items.length}
                             onChange={(e) =>
-                              setItems(itemIds.map((v, j) => (i === j ? e.target.value : v)))
+                              run({
+                                action: 'decide',
+                                batch: preview.batch,
+                                index: i,
+                                decision: 'category',
+                                itemId: e.target.value
+                              })
                             }
                           >
                             <option value="">Uncategorized</option>
@@ -470,7 +476,10 @@ export function BankReview({
                             Remember this budget item for {name}
                           </label>
                         )}
-                        {row.suggestion && (
+                        {row.savedItemId !== undefined && (
+                          <p>Category saved for this transaction.</p>
+                        )}
+                        {row.savedItemId === undefined && row.suggestion && (
                           <p>
                             Suggested budget item ·{' '}
                             {items.find((item) => item.id === row.suggestion)?.name}
@@ -500,8 +509,8 @@ export function BankReview({
               {sandbox
                 ? example
                   ? 'Changes here are for practice only.'
-                  : 'Ignored rows stay hidden in Sandbox.'
-                : 'Review unconfirmed payments in Transactions after import.'}
+                  : 'Category choices are saved in Sandbox only.'
+                : 'Category choices are saved for review. Import to update your budget.'}
             </p>
             {!sandbox && (
               <Button
