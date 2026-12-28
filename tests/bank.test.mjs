@@ -12,10 +12,17 @@ const hooks = registerHooks({
     )
   }
 })
-const { readMonth, syncActivity, reviewMonth, BankError, canMatch } =
+const { readMonth, syncActivity, reviewMonth, BankError, canMatch, canReconcile } =
   await import('../src/main/plaid.ts')
-const { bankPaymentPairs, bankKind, suggestItem, displayMerchant } =
-  await import('../src/shared/bankReview.ts')
+const {
+  bankPaymentPairs,
+  bankKind,
+  suggestItem,
+  displayMerchant,
+  needsPurpose,
+  purposeKey,
+  purposeOptions
+} = await import('../src/shared/bankReview.ts')
 hooks.deregister()
 const checking = { account_id: 'a', subtype: 'checking' }
 const card = { account_id: 'b', subtype: 'credit card' }
@@ -387,4 +394,61 @@ test('keep my entry resolves only the reviewed bank version and preserves catego
   assert.equal(reviewMonth(cache, '2026-01', [saved], decisions).changed, 1)
   assert.equal(saved.itemId, 'groceries')
   assert.equal(saved.amount, 310)
+})
+
+test('platform alone cannot decide purpose or create a provider-wide rule', () => {
+  for (const description of ['Cash App', 'CASHAPP', 'Zelle', 'VENMO PAYMENT', 'PayPal']) {
+    for (const amount of [40, -40]) {
+      const entry = { description, accountId: 'capital-one-checking', amount }
+      assert.ok(needsPurpose(entry))
+      assert.equal(purposeKey(entry), '')
+      assert.equal(suggestItem(entry, [], []), '')
+      const named = { ...entry, description: description + ' Alex' }
+      assert.ok(purposeKey(named))
+      assert.notEqual(purposeKey(named), purposeKey({ ...named, amount: -amount }))
+      assert.notEqual(purposeKey(named), purposeKey({ ...named, accountId: 'capital-one-credit' }))
+      assert.notEqual(
+        purposeKey(named),
+        purposeKey({ ...named, description: description + ' Robin' })
+      )
+    }
+  }
+  assert.ok(!purposeOptions(40).includes('income'))
+  assert.ok(!purposeOptions(-40).includes('expense'))
+  assert.ok(needsPurpose({ description: 'Online order', merchant: 'PayPal', amount: 40 }))
+})
+
+test('posting dates can drift three days but matches stay in the original budget', async () => {
+  const local = {
+    date: '2026-01-27',
+    amount: row.amount,
+    budgetMonth: '2026-01',
+    description: 'Manual entry'
+  }
+  const [entry] = (await read(fixture(), [local])).rows
+  assert.ok(entry.duplicate)
+  assert.ok(canReconcile(entry, local))
+  assert.ok(!canReconcile(entry, { ...local, date: '2026-01-26' }))
+  assert.ok(!canReconcile(entry, { ...local, date: '2026-02-01', budgetMonth: '2026-02' }))
+  assert.ok(!canReconcile(entry, { ...local, accountId: 'capital-one-credit' }))
+  assert.ok(!canReconcile(entry, { ...local, amount: -row.amount }))
+  assert.ok(!canReconcile(entry, { ...local, bankRef: 'existing' }))
+})
+
+test('replacement IDs and identical purchases stay available for explicit review', async () => {
+  const [prior] = (await read(fixture())).rows
+  const replaced = {
+    ...page,
+    removed: [{ transaction_id: row.transaction_id }],
+    added: ['new', 'other'].map((transaction_id) => ({
+      ...row,
+      transaction_id,
+      name: 'Reposted',
+      date: '2026-01-31'
+    }))
+  }
+  const result = await read(fixture([replaced]), [prior])
+  assert.equal(result.rows.length, 2)
+  assert.ok(result.rows.every((r) => r.duplicate))
+  assert.equal(result.changes[0].status, 'removed')
 })

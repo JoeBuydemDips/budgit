@@ -19,7 +19,9 @@ export type BankChange = {
   archived: boolean
 }
 
+export type Purpose = 'expense' | 'income' | 'transfer' | 'gift' | 'refund' | 'reimbursement'
 export type BankRequest =
+  | { action: 'decide'; batch: string; index: number; decision: 'purpose'; purpose: Purpose | '' }
   | { action: 'decide'; batch: string; index: number; decision: 'category'; itemId: string }
   | {
       action: 'decide'
@@ -48,6 +50,9 @@ export type BankRequest =
 
 export type BankKind = 'expense' | 'credit' | 'income' | 'refund' | 'payment' | 'transfer'
 export interface BankRow {
+  purpose?: Purpose
+  suggestedPurpose?: Purpose
+  duplicateReason?: string
   ignored?: boolean
   previous?: Pick<BankDecision, 'date' | 'amount' | 'status'>
   merchant?: string
@@ -86,7 +91,7 @@ export interface BankState {
     rows: (BankRow & {
       suggestion: string
       savedItemId?: string
-      candidates?: { id: string; description: string }[]
+      candidates?: { id: string; description: string; date: string }[]
     })[]
     pending: number
     changes?: BankChange[]

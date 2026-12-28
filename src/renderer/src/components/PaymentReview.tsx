@@ -86,7 +86,11 @@ export function PaymentReview({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ArrowLeftRight className="size-5 text-primary" />
-            {row.transfer ? 'Card payment' : 'Review card payment'}
+            {row.purpose === 'transfer'
+              ? 'Own-account transfer'
+              : row.transfer
+                ? 'Card payment'
+                : 'Review card payment'}
           </DialogTitle>
           <DialogDescription>
             {row.transfer
@@ -99,6 +103,7 @@ export function PaymentReview({
         </div>
         {!matches && !error && <p role="status">Checking for matches…</p>}
         {matches &&
+          row.purpose !== 'transfer' &&
           (paired ? (
             <>
               <p className="text-sm font-medium">Linked entry</p>
@@ -165,7 +170,7 @@ export function PaymentReview({
               Not a transfer
             </Button>
           )}
-          {!paired && (
+          {!paired && row.purpose !== 'transfer' && (
             <Button disabled={!choice || busy} onClick={() => void save('transfer')}>
               {choice && choice !== 'single' ? 'Link both as transfer' : 'Confirm transfer'}
             </Button>

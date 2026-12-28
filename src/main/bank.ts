@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { Transaction } from '../shared/types'
 import type { BankRequest, BankState } from '../shared/bank'
 import { encryptedFile, requireKeychain, type BankSettings } from './bankVault'
 import {
-  canMatch,
+  canReconcile,
   ChooseAccounts,
   BankError,
   reviewMonth,
@@ -14,7 +15,16 @@ import {
   type BankCache,
   type Post
 } from './plaid'
-import { bankPaymentPairs, bankKind, suggestItem, displayMerchant } from '../shared/bankReview'
+import {
+  bankPaymentPairs,
+  bankKind,
+  suggestItem,
+  displayMerchant,
+  needsPurpose,
+  purposeKey,
+  purposeOptions,
+  usesBudgetItem
+} from '../shared/bankReview'
 import { getBudgetCategories, getBudgetDisplayItems } from '../shared/budgetCategories'
 import {
   getBankDecisions,
@@ -85,6 +95,17 @@ export function registerBank() {
     settings.write(next)
     config = next
   }
+  const decisionKey = (row: import('../shared/bank').BankRow & { bankRef: string }) =>
+    JSON.stringify([
+      row.bankRef,
+      row.amount,
+      row.date,
+      row.description,
+      row.accountId,
+      row.merchant
+    ])
+  const savedPurpose = (row: import('../shared/bank').BankRow & { bankRef: string }) =>
+    needsPurpose(row) ? config.purposes?.[decisionKey(row)] : undefined
   const decisions = () => (live ? getBankDecisions() : (config.sandboxDecisions ?? {}))
   let review: (ReturnType<typeof reviewMonth> & { batch: string; month: string }) | undefined
   let reviewStarted = 0
@@ -320,7 +341,13 @@ export function registerBank() {
       unlinkSync(file)
       cache = undefined
       cacheFile.clear()
-      update({ automatic: false, link: undefined, health: 'idle', reviewItems: undefined })
+      update({
+        automatic: false,
+        link: undefined,
+        health: 'idle',
+        reviewItems: undefined,
+        purposes: undefined
+      })
     } else if (req.action === 'accounts' && existsSync(file)) {
       review = undefined
       await sync('choose')
@@ -349,12 +376,27 @@ export function registerBank() {
           JSON.stringify(current.changes) !== JSON.stringify(review.changes)
         )
           throw new BankError('Activity changed. Reopen the review.')
-        if (req.decision === 'category') {
+        if (req.decision === 'purpose') {
           const row = review.rows[req.index]
           if (
             !row ||
             row.ignored ||
-            bankKind(row) !== 'expense' ||
+            !needsPurpose(row) ||
+            (req.purpose !== '' && !purposeOptions(row.amount).includes(req.purpose))
+          )
+            throw new BankError('Choose a purpose that matches the direction of the payment.')
+          const purposes = { ...config.purposes }
+          if (req.purpose) purposes[decisionKey(row)] = req.purpose
+          else delete purposes[decisionKey(row)]
+          const reviewItems = { ...config.reviewItems }
+          delete reviewItems[row.bankRef]
+          update({ purposes, reviewItems })
+        } else if (req.decision === 'category') {
+          const row = review.rows[req.index]
+          if (
+            !row ||
+            row.ignored ||
+            (bankKind(row) !== 'expense' && !usesBudgetItem(savedPurpose(row), row.amount)) ||
             typeof req.itemId !== 'string' ||
             (req.itemId !== '' && !reviewItems(month, live).some((item) => item.id === req.itemId))
           )
@@ -389,7 +431,7 @@ export function registerBank() {
               status: change.status
             }
         } else throw new BankError('Invalid decision.')
-        if (req.decision !== 'category') {
+        if (req.decision !== 'category' && req.decision !== 'purpose') {
           if (live) saveBankDecisions(next)
           else update({ sandboxDecisions: next })
         }
@@ -399,6 +441,13 @@ export function registerBank() {
       const data = reviewMonth(cache, month, existing, decisions())
       const items = reviewItems(month, live)
       const learned = getLearnedMappings()
+      const rules = new Map<string, Transaction>()
+      for (const tx of existing) {
+        if (live && tx.rememberPurpose && tx.purpose && tx.accountId) {
+          const key = purposeKey({ ...tx, accountId: tx.accountId })
+          if (key) rules.set(key, tx)
+        }
+      }
       const activeItems = new Set(items.map((item) => item.id))
       review = { ...data, batch, month }
       reviewStarted = Date.now()
@@ -436,21 +485,41 @@ export function registerBank() {
           items: items.map(({ id, name }) => ({ id, name })),
           rows: data.rows.map((row) => {
             const { amount, description, accountId, date, duplicate, category, paymentHint } = row
+            const purpose = savedPurpose(row)
+            const rule =
+              live && needsPurpose(row)
+                ? rules.get(purposeKey({ ...row, merchant: displayMerchant(row) }))
+                : undefined
             return {
               ignored: row.ignored,
+              purpose,
+              suggestedPurpose: rule?.purpose,
+              duplicateReason: row.duplicateReason,
               previous: row.previous,
               candidates:
                 live && duplicate
                   ? existing
-                      .filter((t) => canMatch(row, t))
-                      .map(({ id, description }) => ({ id, description }))
+                      .filter((t) => canReconcile(row, t))
+                      .map(({ id, description, date }) => ({
+                        id,
+                        description,
+                        date: date.slice(0, 10)
+                      }))
                   : undefined,
               merchant: displayMerchant(row),
               category,
               paymentHint,
-              suggestion: suggestItem(row, items, learned),
+              suggestion:
+                rule &&
+                purpose &&
+                purpose === rule.purpose &&
+                usesBudgetItem(purpose, amount) &&
+                activeItems.has(rule.itemId)
+                  ? rule.itemId
+                  : suggestItem(row, items, learned),
               savedItemId:
-                bankKind(row) === 'expense' && config.reviewItems?.[row.bankRef] !== undefined
+                (bankKind(row) === 'expense' || usesBudgetItem(purpose, amount)) &&
+                config.reviewItems?.[row.bankRef] !== undefined
                   ? activeItems.has(config.reviewItems[row.bankRef])
                     ? config.reviewItems[row.bankRef]
                     : ''
@@ -482,17 +551,30 @@ export function registerBank() {
       const matches = req.matches ?? []
       const remember = new Set(req.remember)
       const existing = getTransactions()
+      if (
+        !cache ||
+        JSON.stringify(reviewMonth(cache, review.month, existing, decisions()).rows) !==
+          JSON.stringify(review.rows)
+      )
+        throw new BankError('Activity changed. Reopen review before importing.')
       const linked = new Set<string>()
       const refs = new Set(existing.map((t) => t.bankRef))
       if (matches.length > review.rows.length) throw new BankError('Review the selection again.')
       for (const [i, row] of review.rows.entries()) {
         const id = matches[i]
+        if (selected.has(i) && needsPurpose(row)) {
+          const purpose = savedPurpose(row)
+          if (!purpose || !purposeOptions(row.amount).includes(purpose))
+            throw new BankError('Choose the purpose of each selected payment.')
+          if (!usesBudgetItem(purpose, row.amount) && req.itemIds[i])
+            throw new BankError('This payment should not affect a budget item.')
+        }
         if (row.ignored && (id || selected.has(i)))
           throw new BankError('Restore ignored entries before importing.')
         if (refs.has(row.bankRef)) throw new BankError('Activity changed. Review again.')
         if (id) {
           const tx = existing.find((t) => t.id === id)
-          if (!row.duplicate || selected.has(i) || linked.has(id) || !tx || !canMatch(row, tx))
+          if (!row.duplicate || selected.has(i) || linked.has(id) || !tx || !canReconcile(row, tx))
             throw new BankError('Match changed. Review again.')
           linked.add(id)
         }
@@ -504,7 +586,7 @@ export function registerBank() {
       )
       if (
         pairs.length !== confirmed.size ||
-        pairs.some((pair) => pair.some((i) => existing.some((t) => canMatch(entries[i], t))))
+        pairs.some((pair) => pair.some((i) => existing.some((t) => canReconcile(entries[i], t))))
       )
         throw new BankError('Payment selection changed. Review both sides again.')
       const paymentRefs = pairs.map(([i, j]): [string, string] => [
@@ -516,6 +598,8 @@ export function registerBank() {
           ? [
               {
                 matchId: matches[i],
+                purpose: savedPurpose(row),
+                rememberPurpose: remember.has(i) && !!savedPurpose(row) && !!purposeKey(row),
                 remember: remember.has(i) && bankKind(row) === 'expense',
                 include: true,
                 itemId: req.itemIds[i],

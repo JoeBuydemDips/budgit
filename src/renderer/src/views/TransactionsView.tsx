@@ -1,3 +1,4 @@
+import { purposeLabels } from '../../../shared/bankReview'
 import { BankSync } from '@/components/BankSync'
 import { accountLabels } from '../../../shared/types'
 import { AddExpenseButton } from '@/components/AddExpenseButton'
@@ -557,7 +558,11 @@ export function TransactionsView({
                             )}
                             {txn.transfer ? (
                               <Badge variant="secondary">
-                                Card payment · {txn.transfer.peerId ? 'Linked' : 'Transfer'}
+                                {txn.purpose === 'transfer'
+                                  ? 'Own-account transfer'
+                                  : txn.transfer.peerId
+                                    ? 'Card payment · Linked'
+                                    : 'Card payment · Transfer'}
                               </Badge>
                             ) : (
                               <Badge
@@ -574,7 +579,10 @@ export function TransactionsView({
                                       : undefined
                                 }}
                               >
-                                {item?.name || 'Uncategorized'}
+                                {txn.purpose
+                                  ? purposeLabels[txn.purpose] +
+                                    (item && item.id !== uncategorizedId ? ' · ' + item.name : '')
+                                  : item?.name || 'Uncategorized'}
                               </Badge>
                             )}
                           </div>
@@ -597,16 +605,30 @@ export function TransactionsView({
 
                           {/* Actions */}
                           <div className="flex items-center gap-1">
-                            <Button
-                              variant={needsPaymentReview(txn) ? 'outline' : 'ghost'}
-                              size="sm"
-                              title="Review card payment"
-                              aria-label={'Review card payment for ' + txn.description}
-                              onClick={() => setReview(txn)}
-                            >
-                              <ArrowLeftRight />
-                              {needsPaymentReview(txn) ? 'Review' : txn.transfer ? 'Transfer' : ''}
-                            </Button>
+                            {(!txn.purpose || txn.transfer) && (
+                              <Button
+                                variant={needsPaymentReview(txn) ? 'outline' : 'ghost'}
+                                size="sm"
+                                title={
+                                  txn.purpose === 'transfer'
+                                    ? 'Review transfer'
+                                    : 'Review card payment'
+                                }
+                                aria-label={
+                                  (txn.purpose === 'transfer'
+                                    ? 'Review transfer for '
+                                    : 'Review card payment for ') + txn.description
+                                }
+                                onClick={() => setReview(txn)}
+                              >
+                                <ArrowLeftRight />
+                                {needsPaymentReview(txn)
+                                  ? 'Review'
+                                  : txn.transfer
+                                    ? 'Transfer'
+                                    : ''}
+                              </Button>
+                            )}
                             {!txn.transfer && (
                               <>
                                 <Button

@@ -1,8 +1,55 @@
-import type { BankRow, BankKind } from './bank'
+import type { BankRow, BankKind, Purpose } from './bank'
 import type { BudgetItem, LearnedItemMapping } from './types'
 import { needsPaymentReview, postingWindowDays } from './cardPayments'
 import { getLearnedMappingsForMerchant, inferItemFromDescription } from './categoryInference'
 
+export const purposeLabels: Record<Purpose, string> = {
+  expense: 'Expense',
+  income: 'Income',
+  transfer: 'Own-account transfer',
+  gift: 'Gift',
+  refund: 'Refund',
+  reimbursement: 'Reimbursement'
+}
+export function purposeOptions(amount: number): Purpose[] {
+  return amount > 0
+    ? ['expense', 'gift', 'transfer']
+    : ['income', 'gift', 'refund', 'reimbursement', 'transfer']
+}
+export function usesBudgetItem(purpose: Purpose | undefined, amount: number) {
+  return (
+    purpose === 'expense' ||
+    purpose === 'refund' ||
+    purpose === 'reimbursement' ||
+    (purpose === 'gift' && amount > 0)
+  )
+}
+const service = /\b(?:cash\s*app|zelle|venmo|pay\s*pal)\b/i
+export function personalPayment(row: Pick<BankRow, 'description' | 'merchant'>) {
+  return service.test(row.description) || service.test(row.merchant ?? '')
+}
+export function purposeKey(
+  row: Pick<BankRow, 'description' | 'merchant' | 'amount' | 'accountId'>
+) {
+  const name = row.description.trim().toLowerCase().replace(/\s+/g, ' ')
+  // A provider or generic bank label alone never identifies a counterparty.
+  const detail = name
+    .replace(new RegExp(service.source, 'gi'), ' ')
+    .replace(
+      /\b(?:debit|credit|card|transfer|instant|cashout|payment|purchase|sent|received|from|to|via|online|money|p2p|ach|pos|pymt|in|out|mobile|web|acct|bank|withdrawal|deposit)\b/g,
+      ' '
+    )
+  if (!/[a-z]{3}/.test(detail)) return ''
+  return JSON.stringify([
+    row.accountId,
+    Math.sign(row.amount),
+    name,
+    row.merchant?.trim().toLowerCase() ?? ''
+  ])
+}
+export function needsPurpose(row: BankRow) {
+  return ['credit', 'transfer', 'refund'].includes(bankKind(row))
+}
 export function displayMerchant(row: BankRow): string {
   const name = (row.merchant?.trim() || row.description.trim()).replace(/\s+/g, ' ')
   const ride = /^uber\s+\d+\s+\w+\*+(pool|trip|eats)\*+$/i.exec(name)
@@ -21,6 +68,7 @@ export function bankKind(row: BankRow): BankKind {
   const incoming = row.amount < 0
   if (incoming && /\b(refund|refunded|return|reversal|reimbursement)\b/i.test(row.description))
     return 'refund'
+  if (personalPayment(row)) return 'transfer'
   if (needsPaymentReview(row)) return 'payment'
   if (
     row.accountId === 'capital-one-checking' &&
@@ -42,7 +90,7 @@ export function suggestItem(
   items: BudgetItem[],
   learned: LearnedItemMapping[]
 ): string {
-  if (bankKind(row) !== 'expense') return ''
+  if (personalPayment(row) || bankKind(row) !== 'expense') return ''
   const merchant = displayMerchant(row)
   for (const name of [merchant, row.description]) {
     const remembered = getLearnedMappingsForMerchant(name, learned)
