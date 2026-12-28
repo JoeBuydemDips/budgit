@@ -100,6 +100,8 @@ export const accountLabels = {
 export type AccountId = keyof typeof accountLabels
 
 export interface Transaction {
+  purpose?: import('./bank').Purpose
+  rememberPurpose?: boolean
   bankRef?: string
   paymentHint?: boolean
   merchant?: string

@@ -5,6 +5,7 @@ import { BankError, type BankCache } from './plaid'
 
 export interface BankSettings {
   // Encrypted per-environment review choices, keyed by hashed bank transaction ID.
+  purposes?: Record<string, import('../shared/bank').Purpose>
   reviewItems?: Record<string, string>
   sandboxDecisions?: import('../shared/bank').BankDecisions
   user: string

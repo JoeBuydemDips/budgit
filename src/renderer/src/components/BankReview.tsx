@@ -8,8 +8,16 @@ import {
   CreditCard,
   ChevronDown
 } from 'lucide-react'
-import type { BankState, BankRequest } from '../../../shared/bank'
-import { bankPaymentPairs, bankKind } from '../../../shared/bankReview'
+import type { BankState, BankRequest, Purpose } from '../../../shared/bank'
+import {
+  bankPaymentPairs,
+  bankKind,
+  needsPurpose,
+  purposeKey,
+  purposeLabels,
+  purposeOptions,
+  usesBudgetItem
+} from '../../../shared/bankReview'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency } from '@/lib/utils'
 
@@ -92,7 +100,7 @@ export function BankReview({
   const { rows, items } = preview
   const itemIds = rows.map((row) => row.savedItemId ?? row.suggestion)
   const [selected, setSelected] = useState(() =>
-    rows.map((row) => !row.duplicate && !row.previous && !row.ignored)
+    rows.map((row) => !row.duplicate && !row.previous && !row.ignored && !needsPurpose(row))
   )
   const [matches, setMatches] = useState(() => rows.map(() => ''))
   const [remember, setRemember] = useState(() => rows.map(() => false))
@@ -119,7 +127,7 @@ export function BankReview({
         !!row.previous ||
         row.duplicate ||
         kind === 'payment' ||
-        kind === 'transfer' ||
+        needsPurpose(row) ||
         (kind === 'expense' && !itemIds[i])
       return { row, i, kind, attention }
     })
@@ -344,7 +352,38 @@ export function BankReview({
               .filter((d) => !focused || d.attention)
               .map(({ row, i, kind }) => {
                 const [title, Icon, tone] = styles[kind]
+                const classify = needsPurpose(row)
+                const assign = kind === 'expense' || usesBudgetItem(row.purpose, row.amount)
                 const name = row.merchant || row.description
+                const picker = assign && (
+                  <select
+                    aria-label={'Budget item for ' + name}
+                    className={cn(
+                      'min-w-0 truncate rounded-lg border bg-background px-2 py-1.5 text-xs',
+                      classify ? 'flex-1 basis-44' : 'w-full'
+                    )}
+                    value={itemIds[i]}
+                    disabled={busy || !!matches[i] || !items.length}
+                    onChange={(e) =>
+                      run({
+                        action: 'decide',
+                        batch: preview.batch,
+                        index: i,
+                        decision: 'category',
+                        itemId: e.target.value
+                      })
+                    }
+                  >
+                    <option value="">
+                      {items.length ? 'Uncategorized' : 'No budget items this month'}
+                    </option>
+                    {items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                )
                 const date = new Date(row.date + 'T12:00:00').toLocaleDateString('en-US', {
                   month: 'short',
                   day: 'numeric'
@@ -357,7 +396,9 @@ export function BankReview({
                         <input
                           aria-label={'Include ' + name + ' ' + row.date}
                           type="checkbox"
-                          disabled={busy || !!matches[i] || linked.has(i)}
+                          disabled={
+                            busy || !!matches[i] || linked.has(i) || (classify && !row.purpose)
+                          }
                           checked={selected[i]}
                           onChange={(e) =>
                             setSelected(selected.map((v, j) => (i === j ? e.target.checked : v)))
@@ -384,7 +425,7 @@ export function BankReview({
                             />
                           </span>
                           <span className="block text-xs text-muted-foreground">
-                            {date} · {account}
+                            {date} · {account} · {row.amount > 0 ? 'Money out' : 'Money in'}
                           </span>
                           {row.previous && (
                             <span className="block text-xs text-amber-700 dark:text-amber-300">
@@ -394,42 +435,21 @@ export function BankReview({
                           )}
                           {row.duplicate && (
                             <span className="text-xs text-amber-700 dark:text-amber-300">
-                              {matches[i] ? 'Match selected' : 'Possible duplicate'}
+                              {matches[i]
+                                ? 'Match selected'
+                                : 'Possible duplicate · ' + (row.duplicateReason ?? 'Check entry')}
                             </span>
                           )}
                         </span>
                       </button>
                       <div
                         className={
-                          kind === 'expense'
+                          assign && !classify
                             ? 'order-last w-full sm:order-none sm:w-36'
                             : 'hidden sm:block sm:w-36'
                         }
                       >
-                        {kind === 'expense' ? (
-                          <select
-                            aria-label={'Budget item for ' + name}
-                            className="w-full truncate rounded-lg border bg-background px-2 py-1.5 text-xs"
-                            value={itemIds[i]}
-                            disabled={busy || !!matches[i] || !items.length}
-                            onChange={(e) =>
-                              run({
-                                action: 'decide',
-                                batch: preview.batch,
-                                index: i,
-                                decision: 'category',
-                                itemId: e.target.value
-                              })
-                            }
-                          >
-                            <option value="">Uncategorized</option>
-                            {items.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : null}
+                        {!classify && picker}
                       </div>
                       <div className="min-w-24 text-right">
                         <p className="text-sm font-semibold tabular-nums">
@@ -442,10 +462,78 @@ export function BankReview({
                             tone
                           )}
                         >
-                          {linked.has(i) ? 'Card payment · Linked' : title}
+                          {linked.has(i)
+                            ? 'Card payment · Linked'
+                            : row.purpose
+                              ? purposeLabels[row.purpose]
+                              : classify
+                                ? 'Review purpose'
+                                : title}
                         </span>
                       </div>
                     </div>
+                    {classify && !matches[i] && (
+                      <div className="mt-2 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            aria-label={'Purpose for ' + name}
+                            disabled={busy}
+                            className="min-w-0 flex-1 basis-44 rounded-lg border bg-background px-2 py-2"
+                            value={row.purpose ?? ''}
+                            onChange={(e) => {
+                              const purpose = e.target.value as Purpose | ''
+                              setSelected(selected.map((v, j) => (i === j ? false : v)))
+                              setRemember(remember.map((v, j) => (i === j ? false : v)))
+                              run({
+                                action: 'decide',
+                                batch: preview.batch,
+                                index: i,
+                                decision: 'purpose',
+                                purpose
+                              })
+                            }}
+                          >
+                            <option value="">Choose purpose</option>
+                            {purposeOptions(row.amount).map((p) => (
+                              <option key={p} value={p}>
+                                {purposeLabels[p]}
+                                {row.suggestedPurpose === p ? ' · Suggested' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          {picker}
+                        </div>
+                        <p className="text-muted-foreground">
+                          {!row.purpose
+                            ? row.suggestedPurpose
+                              ? 'Suggested from your previous choice · ' +
+                                purposeLabels[row.suggestedPurpose]
+                              : 'Choose a purpose before selecting this entry.'
+                            : row.purpose === 'transfer'
+                              ? 'Moves money between your accounts. Excluded from spending and income.'
+                              : assign && row.amount < 0
+                                ? 'Choose the original item to reduce its spending this month.'
+                                : assign
+                                  ? 'Counts toward spending.'
+                                  : 'Money received. Does not change planned income.'}
+                        </p>
+                        {row.purpose && !sandbox && selected[i] && purposeKey(row) && (
+                          <label className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={remember[i]}
+                              onChange={(e) =>
+                                setRemember(
+                                  remember.map((v, j) => (i === j ? e.target.checked : v))
+                                )
+                              }
+                            />
+                            Suggest this choice for the same description, account and direction
+                          </label>
+                        )}
+                      </div>
+                    )}
                     {expanded === i && (
                       <div className="mt-2 space-y-1 rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
                         {!example && !linked.has(i) && !matches[i] && (
@@ -474,7 +562,7 @@ export function BankReview({
                         <p className="break-words">Bank description · {row.description}</p>
                         {!!row.candidates?.length && !sandbox && (
                           <label className="block">
-                            Match an existing entry with the same date and amount
+                            Match an existing entry within three days for the same amount
                             <select
                               className="mt-1 block w-full rounded border bg-background p-2"
                               disabled={busy}
@@ -491,7 +579,7 @@ export function BankReview({
                                   disabled={matches.includes(c.id) && matches[i] !== c.id}
                                   value={c.id}
                                 >
-                                  {c.description || 'Untitled'} · {row.date} ·{' '}
+                                  {c.description || 'Untitled'} · {c.date} ·{' '}
                                   {formatCurrency(Math.abs(row.amount))}
                                 </option>
                               ))}
@@ -529,10 +617,9 @@ export function BankReview({
                             import.
                           </p>
                         )}
-                        {kind === 'transfer' && (
+                        {kind === 'transfer' && !row.purpose && (
                           <p>
-                            This is a suggestion. Importing does not automatically exclude this
-                            transaction from totals.
+                            Only choose an own-account transfer when both accounts belong to you.
                           </p>
                         )}
                       </div>

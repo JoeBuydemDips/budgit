@@ -723,6 +723,7 @@ export function paymentMatches(id: string): Transaction[] {
   const rows = getTransactions()
   const tx = rows.find((row) => row.id === id)
   if (!tx) return []
+  if (tx.purpose) return []
   if (tx.transfer?.peerId) return rows.filter((row) => row.id === tx.transfer?.peerId)
   return rows.filter((row) => !row.paymentDismissed && canPair(tx, row))
 }
@@ -732,6 +733,8 @@ export function reviewPayment(id: string, decision: PaymentDecision, peerId?: st
   const rows = getTransactions()
   const tx = rows.find((row) => row.id === id)
   if (!tx) throw new Error('Transaction no longer available.')
+  if (tx.purpose && !(decision === 'undo' && tx.purpose === 'transfer'))
+    throw new Error('This entry already has a payment purpose.')
   const affected = [tx]
   if (decision === 'undo') {
     if (tx.transfer?.peerId) {
@@ -742,6 +745,10 @@ export function reviewPayment(id: string, decision: PaymentDecision, peerId?: st
       }
     }
     delete tx.transfer
+    if (tx.purpose === 'transfer') {
+      delete tx.purpose
+      delete tx.rememberPurpose
+    }
     delete tx.paymentDismissed
   } else if (decision === 'dismiss' && !tx.transfer) {
     tx.paymentDismissed = true
@@ -805,6 +812,14 @@ export function updateTransaction(
   if (updated.description !== oldTransaction.description) {
     delete updated.merchant
     delete updated.paymentHint
+  }
+  if (
+    updated.description !== oldTransaction.description ||
+    updated.accountId !== oldTransaction.accountId ||
+    Math.sign(updated.amount) !== Math.sign(oldTransaction.amount)
+  ) {
+    delete updated.rememberPurpose
+    delete updated.purpose
   }
   transactions[index] = updated
   if (
@@ -1274,7 +1289,11 @@ export function importTransactions(
     card?: string
   }>,
   targetMonth?: string,
-  choices?: (ImportChoice & { matchId?: string })[],
+  choices?: (ImportChoice & {
+    matchId?: string
+    purpose?: Transaction['purpose']
+    rememberPurpose?: boolean
+  })[],
   paymentRefs: [string, string][] = []
 ): ImportResult {
   if (choices && choices.length !== transactions.length)
@@ -1288,6 +1307,7 @@ export function importTransactions(
   let skipped = 0
 
   const newTransactions: Transaction[] = []
+  const bankDecisions = getBankDecisions()
   let matched = false
 
   const learnedMappings = store.get('learnedMappings')
@@ -1300,6 +1320,14 @@ export function importTransactions(
       const target = existingTransactions.find((t) => t.id === choice.matchId)
       if (!target || target.bankRef) throw new Error('Match changed.')
       target.bankRef = tx.bankRef
+      if (target.date.slice(0, 10) !== tx.date.slice(0, 10)) {
+        bankDecisions[tx.bankRef] = {
+          kind: 'resolved',
+          status: 'posted',
+          date: tx.date.slice(0, 10),
+          amount: tx.amount
+        }
+      }
       matched = true
       continue
     }
@@ -1322,6 +1350,13 @@ export function importTransactions(
       date: tx.date,
       createdAt: new Date().toISOString(),
       bankRef: tx.bankRef,
+      ...(choice?.purpose && tx.bankRef
+        ? {
+            purpose: choice.purpose,
+            rememberPurpose: choice.rememberPurpose,
+            ...(choice.purpose === 'transfer' ? { transfer: {} } : {})
+          }
+        : {}),
       merchant: tx.merchant,
       paymentHint: tx.paymentHint,
       accountId: tx.accountId,
@@ -1350,7 +1385,6 @@ export function importTransactions(
     incoming.transfer = { peerId: out.id }
   }
   if (matched || newTransactions.length > 0) {
-    const bankDecisions = getBankDecisions()
     for (const tx of [...existingTransactions, ...newTransactions]) {
       if (tx.bankRef && bankDecisions[tx.bankRef]?.kind === 'ignored')
         delete bankDecisions[tx.bankRef]

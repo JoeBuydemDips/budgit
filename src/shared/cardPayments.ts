@@ -27,15 +27,29 @@ function paymentDirection(tx: Pick<Transaction, 'amount' | 'accountId'>): boolea
 export function needsPaymentReview(
   tx: Pick<
     Transaction,
-    'amount' | 'accountId' | 'description' | 'transfer' | 'paymentDismissed' | 'paymentHint'
+    | 'amount'
+    | 'accountId'
+    | 'description'
+    | 'transfer'
+    | 'paymentDismissed'
+    | 'paymentHint'
+    | 'purpose'
   >
 ): boolean {
-  return !tx.transfer && !tx.paymentDismissed && paymentDirection(tx) && looksLikePayment(tx)
+  return (
+    !tx.purpose &&
+    !tx.transfer &&
+    !tx.paymentDismissed &&
+    paymentDirection(tx) &&
+    looksLikePayment(tx)
+  )
 }
 
 export function canPair(a: Transaction, b: Transaction): boolean {
   return (
     a.id !== b.id &&
+    !a.purpose &&
+    !b.purpose &&
     paymentDirection(a) &&
     paymentDirection(b) &&
     !a.transfer?.peerId &&

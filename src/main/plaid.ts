@@ -199,15 +199,24 @@ export async function syncActivity(
   }
 }
 
-export function canMatch(row: BankRow & { budgetMonth: string }, tx: Transaction): boolean {
+function compatibleEntry(row: BankRow & { budgetMonth: string }, tx: Transaction): boolean {
   return (
     !tx.bankRef &&
     !tx.transfer &&
     tx.budgetMonth === row.budgetMonth &&
-    tx.date.slice(0, 10) === row.date &&
     Math.round(tx.amount * 100) === Math.round(row.amount * 100) &&
     (!tx.accountId || tx.accountId === row.accountId)
   )
+}
+
+export function canMatch(row: BankRow & { budgetMonth: string }, tx: Transaction) {
+  return compatibleEntry(row, tx) && tx.date.slice(0, 10) === row.date
+}
+
+// Date drift is a review hint. Never move an existing entry to another month.
+export function canReconcile(row: BankRow & { budgetMonth: string }, tx: Transaction) {
+  const days = Math.abs(Date.parse(row.date) - Date.parse(tx.date.slice(0, 10))) / 86400000
+  return days <= 3 && compatibleEntry(row, tx)
 }
 
 export function reviewMonth(
@@ -258,13 +267,14 @@ export function reviewMonth(
   for (const id of removed) compare(hash(id), 'removed')
   const rows: Array<BankRow & { bankRef: string; budgetMonth: string; itemName: string }> = []
   // Merchant labels often differ between manual, CSV and bank records.
-  const possible = new Set(
-    existing
-      .filter((t) => !t.bankRef)
-      .map((t) =>
-        JSON.stringify([t.date.slice(0, 10), Math.round(t.amount * 100), t.accountId ?? ''])
-      )
-  )
+  const removedRefs = new Set(removed.map(hash))
+  const possible = new Map<number, Transaction[]>()
+  for (const tx of existing) {
+    const cents = Math.round(tx.amount * 100)
+    const group = possible.get(cents) ?? []
+    group.push(tx)
+    possible.set(cents, group)
+  }
   for (const tx of cache.activity) {
     const id = tx.transaction_id
     const accountId = sources.get(tx.account_id)
@@ -309,14 +319,22 @@ export function reviewMonth(
       budgetMonth: month,
       itemName: 'Uncategorized'
     }
-    rows.push({
-      ...row,
-      duplicate:
-        seen.has(row) ||
-        [accountId, ''].some((id) =>
-          possible.has(JSON.stringify([row.date, Math.round(row.amount * 100), id]))
-        )
-    })
+    const near = possible
+      .get(Math.round(row.amount * 100))
+      ?.find(
+        (t) =>
+          (!t.accountId || t.accountId === accountId) &&
+          Math.abs(Date.parse(t.date.slice(0, 10)) - Date.parse(row.date)) <= 3 * 86400000 &&
+          (!t.bankRef ||
+            removedRefs.has(t.bankRef) ||
+            t.description.trim().toLowerCase() === row.description.trim().toLowerCase())
+      )
+    const duplicateReason = near
+      ? (near.bankRef ? 'Similar bank entry' : 'Local entry') + ' · ' + near.date.slice(0, 10)
+      : seen.has(row)
+        ? 'Same day, description and amount'
+        : undefined
+    rows.push({ ...row, duplicateReason, duplicate: !!duplicateReason })
     seen.add(row)
   }
   return {
