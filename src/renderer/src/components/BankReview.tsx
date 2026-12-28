@@ -103,6 +103,13 @@ export function BankReview({
   const [confirmed, setConfirmed] = useState<number[]>([])
   const linked = new Set(pairs.filter(([i]) => confirmed.includes(i)).flat())
   const matched = matches.filter(Boolean).length
+  function replaceSelection(pair: number[] = []): void {
+    setSelected(rows.map((_, i) => pair.includes(i)))
+    setMatches(rows.map(() => ''))
+    setRemember(rows.map(() => false))
+    setConfirmed([])
+  }
+
   const [focused, setFocused] = useState(false)
   const [expanded, setExpanded] = useState<number>()
   const details = rows
@@ -239,56 +246,87 @@ export function BankReview({
                 </Button>
               ))}
             </div>
+            {!sandbox && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || (!indices.length && !matched)}
+                onClick={() => replaceSelection()}
+              >
+                Clear selection
+              </Button>
+            )}
             <span className="text-xs text-muted-foreground">
               {preview.pending} pending excluded ·{' '}
               {rows.filter((r) => !r.ignored && r.duplicate).length} possible duplicates
             </span>
           </div>
-          {pairs.map(([i, j]) => {
-            const checking = rows[i],
-              card = rows[j]
-            const checked = confirmed.includes(i)
-            const enabled = selected[i] && selected[j]
-            return (
-              <label
-                key={i}
-                className="flex items-start gap-3 rounded-xl border bg-muted/30 p-3 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={checked}
-                  disabled={busy || !enabled}
-                  onChange={(e) =>
-                    setConfirmed(
-                      e.target.checked ? [...confirmed, i] : confirmed.filter((v) => v !== i)
-                    )
-                  }
-                />
-                <span className="min-w-0 space-y-1">
-                  <span className="block font-medium">
-                    {sandbox ? 'Practice confirming' : 'Confirm'} {formatCurrency(checking.amount)}{' '}
-                    card payment
-                  </span>
-                  <span className="block break-words text-xs text-muted-foreground">
-                    Checking · {checking.date} · {checking.description}
-                  </span>
-                  <span className="block break-words text-xs text-muted-foreground">
-                    Credit card · {card.date} · {card.description}
-                  </span>
-                  <span className="block text-xs">
-                    {!enabled
-                      ? 'Select both entries to link them.'
-                      : checked
-                        ? sandbox
-                          ? 'Practice only · Excluded from spending and income.'
-                          : 'Linked on import · No effect on spending or income.'
-                        : 'Link both entries as one transfer. Purchases still count.'}
-                  </span>
-                </span>
-              </label>
-            )
-          })}
+          {pairs.length > 0 && (
+            <details open={pairs.length === 1} className="space-y-2">
+              <summary className="cursor-pointer text-sm font-medium">
+                Suggested card payments · {pairs.length}
+                {confirmed.length > 0 && ` · ${confirmed.length} confirmed`}
+              </summary>
+              {pairs.map(([i, j]) => {
+                const checking = rows[i],
+                  card = rows[j]
+                const checked = confirmed.includes(i)
+                const enabled = selected[i] && selected[j]
+                return (
+                  <div
+                    key={i}
+                    className="flex flex-wrap items-center gap-3 rounded-xl border bg-muted/30 p-3 text-sm"
+                  >
+                    <label className="flex min-w-0 flex-1 basis-72 items-start gap-3">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={checked}
+                        disabled={busy || !enabled}
+                        onChange={(e) =>
+                          setConfirmed(
+                            e.target.checked ? [...confirmed, i] : confirmed.filter((v) => v !== i)
+                          )
+                        }
+                      />
+                      <span className="min-w-0 space-y-1">
+                        <span className="block font-medium">
+                          {sandbox ? 'Practice confirming' : 'Confirm'}{' '}
+                          {formatCurrency(checking.amount)} card payment
+                        </span>
+                        <span className="block break-words text-xs text-muted-foreground">
+                          Checking · {checking.date} · {checking.description}
+                        </span>
+                        <span className="block break-words text-xs text-muted-foreground">
+                          Credit card · {card.date} · {card.description}
+                        </span>
+                        <span className="block text-xs">
+                          {!enabled
+                            ? 'Select both entries to link them.'
+                            : checked
+                              ? sandbox
+                                ? 'Practice only · Excluded from spending and income.'
+                                : 'Linked on import · No effect on spending or income.'
+                              : 'Link both entries as one transfer. Purchases still count.'}
+                        </span>
+                      </span>
+                    </label>
+                    {!sandbox && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        aria-label={`Select only this pair · ${checking.date} · ${formatCurrency(checking.amount)}`}
+                        onClick={() => replaceSelection([i, j])}
+                      >
+                        Select only this pair
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </details>
+          )}
           {sandbox && example && (
             <p role="status" className="text-sm font-medium">
               Example spending ·{' '}
