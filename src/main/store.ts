@@ -765,10 +765,7 @@ export function reviewPayment(id: string, decision: PaymentDecision, peerId?: st
       allocation.spent = rows
         .filter(
           (row) =>
-            !row.transfer &&
-            row.budgetMonth === budget.month &&
-            row.itemId === allocation.itemId &&
-            row.amount > 0
+            !row.transfer && row.budgetMonth === budget.month && row.itemId === allocation.itemId
         )
         .reduce((sum, row) => sum + row.amount, 0)
     }
