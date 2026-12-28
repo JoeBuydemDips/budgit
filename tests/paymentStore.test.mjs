@@ -25,7 +25,10 @@ test('card payment review and undo preserve refunds and cross-month totals on di
   })
   const require = createRequire(import.meta.url)
   const months = ['2025-12', '2026-01', '2026-02']
-  const budgets = months.map((month) => ({ month, allocations: [{ itemId: 'food', spent: 0 }] }))
+  const budgets = months.map((month) => ({
+    month,
+    allocations: [{ itemId: 'groceries', spent: 0, planned: 800, carryover: 0 }]
+  }))
   writeFileSync(join(dir, 'budgit-data.json'), JSON.stringify({ migrationVersion: 2, budgets }))
   let store = require(outfile)
   // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
@@ -33,13 +36,24 @@ test('card payment review and undo preserve refunds and cross-month totals on di
     return store.addTransaction({
       date,
       budgetMonth: date.slice(0, 7),
-      itemId: 'food',
+      itemId: 'groceries',
       amount,
       description
     })
   }
   // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
   function check(expected) {
+    const views = months.map((month) => store.getBudgetWithSpent(month))
+    assert.deepEqual(
+      views.map((view) => view.computed.totalSpentCategorized),
+      expected
+    )
+    assert.deepEqual(
+      views.map((view) => view.allocations[0].spent),
+      expected
+    )
+    assert.equal(views[1].computed.totalSpentAll, expected[1] + 20)
+    assert.equal(views[2].computed.totalSpentAll, 0)
     assert.deepEqual(
       store.getBudgets().map((b) => b.allocations[0].spent),
       expected

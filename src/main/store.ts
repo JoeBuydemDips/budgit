@@ -953,19 +953,15 @@ export function getBudgetWithSpent(month: string): BudgetWithComputed | null {
   const spentByItem: Record<string, number> = {}
   const totals = transactions.reduce(
     (acc, t) => {
-      // Only count positive amounts as spending (negative amounts are income/credits)
-      if (!t.transfer && t.amount > 0) {
+      if (t.transfer) return acc
+      // Dashboard outflows stay gross. Assigned credits reduce their category's spending.
+      const outflow = Math.max(0, t.amount)
+      acc.totalSpentAll += outflow
+      if (!itemById.has(t.itemId) || uncategorizedItemIds.has(t.itemId) || !t.itemId) {
+        acc.uncategorizedSpent += outflow
+      } else {
         spentByItem[t.itemId] = (spentByItem[t.itemId] || 0) + t.amount
-        acc.totalSpentAll += t.amount
-
-        const item = t.itemId ? itemById.get(t.itemId) : undefined
-        const isUncategorized = !item || uncategorizedItemIds.has(t.itemId) || t.itemId === ''
-
-        if (isUncategorized) {
-          acc.uncategorizedSpent += t.amount
-        } else {
-          acc.totalSpentCategorized += t.amount
-        }
+        acc.totalSpentCategorized += t.amount
       }
       return acc
     },
